@@ -1,9 +1,10 @@
 import re
+from collections import defaultdict
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Query
 from pydantic import AwareDatetime
-from sqlalchemy import and_, delete, func, or_, select, text
+from sqlalchemy import and_, case, delete, func, or_, select, text
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import joinedload
 
@@ -12,8 +13,17 @@ from auth import optional_user_dependency, user_dependency
 from database import db_dependency
 from errors import APIError
 from pagination import decode_cursor, encode_cursor
-from schemas import EventDetail, EventListItem, EventSaveIn, EventSaveOut, Page, UserBrief
-from timeutil import utc_range
+from schemas import (
+    EventDetail,
+    EventFriendOut,
+    EventListItem,
+    EventSaveIn,
+    EventSaveOut,
+    FriendActivityItem,
+    Page,
+    UserBrief,
+)
+from timeutil import utc_now, utc_range
 
 router = APIRouter(tags=["events"])
 
@@ -93,7 +103,68 @@ def list_events(
     return {"items": items, "next_cursor": next_cursor}
 
 
-FRIENDS_GOING_PREVIEW = 3
+FRIENDS_PREVIEW = 3
+
+
+def _friend_saves(viewer_id: int, *columns):
+    """SELECT columns over the saves the viewer may see: by friends who share events with them at DETAILS.
+
+    Spec sharing rule 3: a friend sharing events as BUSY or HIDDEN is not shown and not counted.
+    Row (user_id=friend, friend_id=viewer) holds what that friend shares with the viewer.
+    Callers add their own event filters.
+    """
+    Save, Friendship, User = models.EventSave, models.Friendship, models.User
+    return (
+        select(*columns)
+        .select_from(Save)
+        .join(User, User.id == Save.user_id)
+        .join(Friendship, and_(Friendship.user_id == Save.user_id, Friendship.friend_id == viewer_id))
+        .where(Friendship.share_event == "DETAILS")
+    )
+
+
+# Declared before /events/{event_id}, or "friends-activity" would be read as an event id.
+@router.get("/events/friends-activity", response_model=list[FriendActivityItem])
+def friends_activity(db: db_dependency, user: user_dependency, limit: Annotated[int, Query(ge=1, le=50)] = 20):
+    """Upcoming events my friends saved, most-saved first. Three queries whatever the limit."""
+    Save, Event, User = models.EventSave, models.Event, models.User
+    friend_count = func.count().label("friend_count")
+    top = db.execute(
+        _friend_saves(user.id, Save.event_id, friend_count)
+        .join(Event, Event.id == Save.event_id)
+        .where(Event.status == "ACTIVE", Event.end_at > utc_now())
+        .group_by(Save.event_id)
+        .order_by(friend_count.desc(), func.min(Event.start_at), Save.event_id)
+        .limit(limit)
+    ).all()
+    if not top:
+        return []
+    event_ids = [row.event_id for row in top]
+
+    events = {
+        event.id: event
+        for event in db.scalars(
+            select(Event).options(joinedload(Event.category), joinedload(Event.organization)).where(Event.id.in_(event_ids))
+        )
+    }
+    # The first few friends of every event, by name, in one query.
+    rank = func.row_number().over(partition_by=Save.event_id, order_by=(User.display_name, User.id)).label("rank")
+    ranked = _friend_saves(user.id, Save.event_id, User.id, User.display_name, User.profile_image_url, rank).where(
+        Save.event_id.in_(event_ids)
+    ).subquery()
+    previews = defaultdict(list)
+    for row in db.execute(select(ranked).where(ranked.c.rank <= FRIENDS_PREVIEW).order_by(ranked.c.rank)):
+        previews[row.event_id].append(
+            UserBrief(id=row.id, display_name=row.display_name, profile_image_url=row.profile_image_url)
+        )
+
+    items = []
+    for row in top:
+        item = FriendActivityItem.model_validate(events[row.event_id])
+        item.friend_count = row.friend_count
+        item.friends = previews[row.event_id]
+        items.append(item)
+    return items
 
 
 @router.get("/events/{event_id}", response_model=EventDetail)
@@ -110,21 +181,30 @@ def get_event(event_id: int, db: db_dependency, user: optional_user_dependency):
     if user is None:
         return detail
 
-    Save, Friendship, User = models.EventSave, models.Friendship, models.User
+    Save, User = models.EventSave, models.User
     detail.my_save_status = db.scalar(select(Save.status).where(Save.user_id == user.id, Save.event_id == event_id))
-    # Row (user_id=friend, friend_id=me) holds what that friend shares with me.
-    friends_going = (
-        select(User)
-        .join(Save, Save.user_id == User.id)
-        .join(Friendship, and_(Friendship.user_id == User.id, Friendship.friend_id == user.id))
-        .where(Save.event_id == event_id, Save.status == "GOING", Friendship.share_event == "DETAILS")
-    )
+    friends_going = _friend_saves(user.id, User).where(Save.event_id == event_id, Save.status == "GOING")
     detail.friends_going_count = db.scalar(select(func.count()).select_from(friends_going.subquery()))
     detail.friends_going = [
         UserBrief.model_validate(friend)
-        for friend in db.scalars(friends_going.order_by(User.display_name, User.id).limit(FRIENDS_GOING_PREVIEW))
+        for friend in db.scalars(friends_going.order_by(User.display_name, User.id).limit(FRIENDS_PREVIEW))
     ]
     return detail
+
+
+@router.get("/events/{event_id}/friends", response_model=list[EventFriendOut])
+def event_friends(event_id: int, db: db_dependency, user: user_dependency):
+    """Friends who saved this event, GOING first, then by name. Not paginated: there are only a few."""
+    event = db.get(models.Event, event_id)
+    if event is None or event.status == "HIDDEN":
+        raise APIError(404, "EVENT_NOT_FOUND", "Event not found.")
+    Save, User = models.EventSave, models.User
+    rows = db.execute(
+        _friend_saves(user.id, User, Save.status)
+        .where(Save.event_id == event_id)
+        .order_by(case((Save.status == "GOING", 0), else_=1), User.display_name, User.id)
+    )
+    return [{"user": UserBrief.model_validate(friend), "status": status} for friend, status in rows]
 
 
 # --- Save (my calendar) -------------------------------------------------------

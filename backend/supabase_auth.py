@@ -17,6 +17,8 @@ load_dotenv()
 
 SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/")
 SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY") or ""
+# Admin key, used only to delete an account (DELETE /users/me). Never log it or send it to the app.
+SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY") or ""
 TIMEOUT_SECONDS = 10.0
 # Pins the error response format. With this version errors look like {"code": "<error code>", "message": ...}.
 API_VERSION = "2024-01-01"
@@ -53,6 +55,16 @@ def api_headers() -> dict[str, str]:
     return {"apikey": SUPABASE_PUBLISHABLE_KEY, "X-Supabase-Api-Version": API_VERSION}
 
 
+def admin_headers() -> dict[str, str]:
+    if not SUPABASE_SECRET_KEY:
+        raise RuntimeError("SUPABASE_SECRET_KEY is not set (backend/.env). It is needed to delete accounts.")
+    headers = {"apikey": SUPABASE_SECRET_KEY, "X-Supabase-Api-Version": API_VERSION}
+    # A new sb_secret_ key goes only in apikey. A legacy service_role key is a JWT and also goes in Authorization.
+    if not SUPABASE_SECRET_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SUPABASE_SECRET_KEY}"
+    return headers
+
+
 def error_from_response(response: httpx.Response) -> SupabaseAuthError:
     try:
         body = response.json()
@@ -75,8 +87,9 @@ def _request(
     json: Optional[dict[str, Any]] = None,
     params: Optional[dict[str, str]] = None,
     access_token: Optional[str] = None,
+    admin: bool = False,
 ) -> dict[str, Any]:
-    headers = api_headers()
+    headers = admin_headers() if admin else api_headers()
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
     try:
@@ -124,3 +137,8 @@ def update_password(access_token: str, new_password: str) -> None:
 def send_password_reset(email: str) -> None:
     """Supabase answers success even for an email with no account."""
     _request("POST", "/recover", json={"email": email})
+
+
+def delete_user(auth_uid: str) -> None:
+    """Delete the Supabase user for good (admin API, needs SUPABASE_SECRET_KEY). Their sessions end with it."""
+    _request("DELETE", f"/admin/users/{auth_uid}", admin=True)

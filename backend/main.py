@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from errors import register_error_handlers
-from routers import account, calendar, categories, entries, events, friends, organizations, users
+from routers import account, admin, calendar, categories, entries, events, friends, organizations, users
 
 API_PREFIX = "/api/v1"
 
@@ -22,3 +22,4 @@ app.include_router(organizations.router, prefix=API_PREFIX)
 app.include_router(entries.router, prefix=API_PREFIX)
 app.include_router(calendar.router, prefix=API_PREFIX)
 app.include_router(friends.router, prefix=API_PREFIX)
+app.include_router(admin.router, prefix=API_PREFIX)

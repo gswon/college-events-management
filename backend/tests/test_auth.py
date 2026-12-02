@@ -18,7 +18,7 @@ import auth
 import models
 import supabase_auth
 from supabase_auth import SupabaseAuthError
-from tests.conftest import assert_error, make_user
+from tests.conftest import assert_error, at, befriend, make_entry, make_event, make_org, make_save, make_user
 
 API = "/api/v1"
 SUPABASE_URL = "https://test-project.supabase.co"
@@ -47,7 +47,7 @@ class FakeSupabase:
 
     NAMES = (
         "sign_up", "verify_otp", "resend_signup_code", "sign_in",
-        "refresh_session", "sign_out", "update_password", "send_password_reset",
+        "refresh_session", "sign_out", "update_password", "send_password_reset", "delete_user",
     )
 
     def __init__(self, monkeypatch):
@@ -441,3 +441,88 @@ def test_error_from_response(body, code, message):
 def test_error_from_non_json_response():
     exc = supabase_auth.error_from_response(httpx.Response(502, text="Bad Gateway"))
     assert (exc.status_code, exc.code, exc.message) == (502, "unknown", "Bad Gateway")
+
+
+# --- Close the account (DELETE /users/me) -----------------------------------------
+
+def test_delete_me_removes_supabase_user_and_all_my_data(auth_client, db, fake, logged_in):
+    user, headers = logged_in
+    friend, org, event = make_user(db), make_org(db), make_event(db, at(10, 9), at(10, 10))
+    entry = make_entry(db, user, at(10, 9), at(10, 10))
+    make_save(db, user, event)
+    befriend(db, user, friend)
+    db.add(models.OrganizationFollow(user_id=user.id, organization_id=org.id))
+    db.flush()
+    fake.results["sign_in"] = supa_session(user.email, user.auth_uid, access_token="at-check")
+    # Read ids now: once the rows are gone, the expired objects cannot be loaded again.
+    user_id, email, auth_uid, entry_id = user.id, user.email, user.auth_uid, entry.id
+    friend_id, org_id, event_id = friend.id, org.id, event.id
+
+    response = auth_client.request("DELETE", f"{API}/users/me", headers=headers, json={"password": PASSWORD})
+    assert response.status_code == 204, response.text
+    assert fake.called("sign_in") == [(email, PASSWORD)]
+    assert fake.called("delete_user") == [(auth_uid,)]
+
+    db.expunge_all()
+    assert db.get(models.User, user_id) is None
+    assert db.get(models.CalendarEntry, entry_id) is None
+    assert db.get(models.EventSave, (user_id, event_id)) is None
+    assert db.get(models.Friendship, (user_id, friend_id)) is None
+    assert db.get(models.Friendship, (friend_id, user_id)) is None  # both rows of the friendship
+    assert db.get(models.OrganizationFollow, (user_id, org_id)) is None
+    assert db.get(models.User, friend_id) is not None and db.get(models.Event, event_id) is not None
+
+
+def test_delete_me_wrong_password_deletes_nothing(auth_client, db, fake, logged_in):
+    user, headers = logged_in
+    fake.results["sign_in"] = supa_error(400, "invalid_credentials")
+    response = auth_client.request("DELETE", f"{API}/users/me", headers=headers, json={"password": "wrong"})
+    assert_error(response, 400, "INVALID_CURRENT_PASSWORD")
+    assert fake.called("delete_user") == []
+    db.expire_all()
+    assert db.get(models.User, user.id) is not None
+
+
+def test_delete_me_keeps_data_when_supabase_fails(auth_client, db, fake, logged_in):
+    user, headers = logged_in
+    fake.results["sign_in"] = supa_session(user.email, user.auth_uid, access_token="at-check")
+    fake.results["delete_user"] = supa_error(503, "unavailable")
+    response = auth_client.request("DELETE", f"{API}/users/me", headers=headers, json={"password": PASSWORD})
+    assert_error(response, 503, "AUTH_UNAVAILABLE")
+    assert fake.called("sign_out") == [("at-check", "local")]  # the check session does not linger
+    db.expire_all()
+    assert db.get(models.User, user.id) is not None
+
+
+def test_delete_me_finishes_when_supabase_user_is_already_gone(auth_client, db, fake, logged_in):
+    user, headers = logged_in
+    fake.results["sign_in"] = supa_session(user.email, user.auth_uid, access_token="at-check")
+    fake.results["delete_user"] = supa_error(404, "user_not_found")
+    response = auth_client.request("DELETE", f"{API}/users/me", headers=headers, json={"password": PASSWORD})
+    assert response.status_code == 204, response.text
+    db.expire_all()
+    assert db.get(models.User, user.id) is None
+
+
+def test_delete_me_errors(auth_client, db, fake, logged_in):
+    _, headers = logged_in
+    assert_error(auth_client.request("DELETE", f"{API}/users/me", json={"password": "x"}), 401, "AUTH_REQUIRED")
+    assert_error(auth_client.request("DELETE", f"{API}/users/me", headers=headers, json={}), 422, "VALIDATION_ERROR")
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "key, sends_authorization",
+    [("sb_secret_abc", False), ("eyJhbGciOiJIUzI1NiJ9.legacy.jwt", True)],
+)
+def test_admin_headers(monkeypatch, key, sends_authorization):
+    monkeypatch.setattr(supabase_auth, "SUPABASE_SECRET_KEY", key)
+    headers = supabase_auth.admin_headers()
+    assert headers["apikey"] == key
+    assert ("Authorization" in headers) is sends_authorization
+
+
+def test_admin_headers_need_the_secret_key(monkeypatch):
+    monkeypatch.setattr(supabase_auth, "SUPABASE_SECRET_KEY", "")
+    with pytest.raises(RuntimeError, match="SUPABASE_SECRET_KEY"):
+        supabase_auth.admin_headers()

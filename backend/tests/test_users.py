@@ -1,10 +1,11 @@
 import uuid
+from datetime import datetime
 
 from sqlalchemy import event
 
 import models
 from database import engine
-from tests.conftest import as_user, assert_error, make_user
+from tests.conftest import as_user, assert_error, at, befriend, make_event, make_save, make_user
 
 ME = "/api/v1/users/me"
 SEARCH = "/api/v1/users/search"
@@ -171,3 +172,146 @@ def test_search_errors(client, db):
     assert_error(search(client, me, "x" * 101), 422, "VALIDATION_ERROR")
     assert_error(search(client, me, "k"), 400, "QUERY_TOO_SHORT")
     assert_error(search(client, me, "  k  "), 400, "QUERY_TOO_SHORT")                    # 1 char after trimming
+
+
+# --- Sharing defaults -------------------------------------------------------------
+
+DEFAULTS = "/api/v1/users/me/sharing-defaults"
+
+
+def test_get_sharing_defaults(client, db):
+    me = make_user(db, default_share_class="BUSY")
+    response = client.get(DEFAULTS, headers=as_user(me))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"class": "BUSY", "personal": "BUSY", "event": "DETAILS"}
+
+
+def test_update_defaults_leaves_existing_friends_alone(client, db):
+    me, friend = make_user(db), make_user(db)
+    befriend(db, me, friend)  # my row toward friend: class DETAILS, personal BUSY, event DETAILS
+    response = client.patch(DEFAULTS, headers=as_user(me), json={"class": "HIDDEN"})
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "defaults": {"class": "HIDDEN", "personal": "BUSY", "event": "DETAILS"}, "updated_friend_count": 0,
+    }
+    db.expire_all()
+    assert db.get(models.Friendship, (me.id, friend.id)).share_class == "DETAILS"
+
+
+def test_update_defaults_can_apply_to_existing_friends(client, db):
+    me, f1, f2, other = make_user(db), make_user(db), make_user(db), make_user(db)
+    befriend(db, me, f1)
+    befriend(db, me, f2)
+    befriend(db, other, f1)  # someone else's friendship is not touched
+    response = client.patch(DEFAULTS, headers=as_user(me), json={
+        "personal": "HIDDEN", "event": "BUSY", "apply_to_existing_friends": True,
+    })
+    assert response.json()["updated_friend_count"] == 2
+    db.expire_all()
+    for friend in (f1, f2):
+        row = db.get(models.Friendship, (me.id, friend.id))
+        assert (row.share_class, row.share_personal, row.share_event) == ("DETAILS", "HIDDEN", "BUSY")
+    assert db.get(models.Friendship, (f1.id, me.id)).share_personal == "BUSY"      # their side of our friendship
+    assert db.get(models.Friendship, (other.id, f1.id)).share_event == "DETAILS"
+
+
+def test_update_defaults_errors(client, db):
+    me = make_user(db)
+    assert_error(client.patch(DEFAULTS, headers=as_user(me), json={"class": "SECRET"}), 422, "VALIDATION_ERROR")
+    assert_error(client.get(DEFAULTS), 401, "AUTH_REQUIRED")
+
+
+# --- Saved events -----------------------------------------------------------------
+
+SAVED = "/api/v1/users/me/saved-events"
+
+
+def saved(client, me, **params):
+    response = client.get(SAVED, headers=as_user(me), params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_saved_events_by_start_with_status(client, db):
+    me, other = make_user(db), make_user(db)
+    late = make_event(db, at(12, 9), at(12, 10))
+    early = make_event(db, at(10, 9), at(10, 10), title="Early")
+    cancelled = make_event(db, at(11, 9), at(11, 10), status="CANCELLED")
+    hidden = make_event(db, at(11, 12), at(11, 13), status="HIDDEN")
+    make_save(db, me, late, "INTERESTED")
+    make_save(db, me, early, "GOING")
+    make_save(db, me, cancelled, "GOING")
+    make_save(db, me, hidden, "GOING")
+    make_save(db, other, make_event(db, at(10, 12), at(10, 13)))  # someone else's save
+
+    body = saved(client, me)
+    assert [(i["id"], i["save_status"]) for i in body["items"]] == [
+        (early.id, "GOING"), (cancelled.id, "GOING"), (late.id, "INTERESTED"),
+    ]
+    assert body["items"][1]["status"] == "CANCELLED"  # kept, so the app can say it was cancelled
+    assert body["items"][0]["title"] == "Early" and body["next_cursor"] is None
+    assert [i["id"] for i in saved(client, me, status="INTERESTED")["items"]] == [late.id]
+
+
+def test_saved_events_upcoming_only(client, db):
+    me = make_user(db)
+    past = make_event(db, datetime(2000, 1, 1, 9), datetime(2000, 1, 1, 10))
+    future = make_event(db, at(10, 9), at(10, 10))
+    make_save(db, me, past)
+    make_save(db, me, future)
+    assert [i["id"] for i in saved(client, me)["items"]] == [past.id, future.id]
+    assert [i["id"] for i in saved(client, me, upcoming="true")["items"]] == [future.id]
+
+
+def test_saved_events_pagination(client, db):
+    me = make_user(db)
+    events = [make_event(db, at(10, hour), at(10, hour + 1)) for hour in (9, 11, 13)]
+    for event in events:
+        make_save(db, me, event)
+    first = saved(client, me, limit=2)
+    second = saved(client, me, limit=2, cursor=first["next_cursor"])
+    assert [i["id"] for i in first["items"] + second["items"]] == [e.id for e in events]
+    assert second["next_cursor"] is None
+
+
+def test_saved_events_errors(client, db):
+    me = make_user(db)
+    assert_error(client.get(SAVED, headers=as_user(me), params={"status": "MAYBE"}), 422, "VALIDATION_ERROR")
+    assert_error(client.get(SAVED, headers=as_user(me), params={"cursor": "bad"}), 400, "INVALID_CURSOR")
+    assert_error(client.get(SAVED), 401, "AUTH_REQUIRED")
+
+
+# --- Someone's profile ------------------------------------------------------------
+
+def profile(client, viewer, user_id):
+    return client.get(f"/api/v1/users/{user_id}", headers=as_user(viewer))
+
+
+def test_profile_friend_status(client, db):
+    me = make_user(db)
+    stranger, friend, asked, asking = (make_user(db) for _ in range(4))
+    befriend(db, friend, me)
+    db.add_all([
+        models.FriendRequest(from_user_id=me.id, to_user_id=asked.id, status="PENDING"),
+        models.FriendRequest(from_user_id=asking.id, to_user_id=me.id, status="PENDING"),
+    ])
+    db.flush()
+    expected = {stranger: "NONE", friend: "FRIENDS", asked: "REQUESTED", asking: "RECEIVED", me: "SELF"}
+    for user, status in expected.items():
+        assert profile(client, me, user.id).json()["friend_status"] == status
+
+
+def test_profile_shape_has_no_email(client, db):
+    me, other = make_user(db), make_user(db, name="Someone", profile_image_url="https://example.com/a.png")
+    assert profile(client, me, other.id).json() == {
+        "id": other.id, "display_name": "Someone", "profile_image_url": "https://example.com/a.png",
+        "friend_status": "NONE",
+    }
+
+
+def test_profile_errors(client, db):
+    me = make_user(db)
+    assert_error(profile(client, me, 999999999), 404, "USER_NOT_FOUND")
+    assert_error(client.get(f"/api/v1/users/{me.id}"), 401, "AUTH_REQUIRED")
+    # Fixed paths still win over /users/{user_id}.
+    assert client.get("/api/v1/users/me", headers=as_user(me)).json()["id"] == me.id

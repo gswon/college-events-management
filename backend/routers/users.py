@@ -1,19 +1,35 @@
 """Users (/users): my own profile and finding other users.
 
 PUT /users/me/password lives in routers/account.py because it goes through Supabase Auth.
-Keep fixed paths like /users/me and /users/search above any future /users/{user_id} route.
+DELETE /users/me (closing the account) is there too, for the same reason.
+Fixed paths like /users/me and /users/search must stay above /users/{user_id} (the last route here).
 """
-from typing import Annotated
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Query
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.orm import Session, joinedload
 
 import models
 from auth import user_dependency
 from database import db_dependency
 from errors import APIError
-from schemas import MeOut, MeUpdate, OrganizationSummary, UserSearchItem
+from pagination import decode_cursor, encode_cursor
+from schemas import (
+    EventListItem,
+    MeOut,
+    MeUpdate,
+    OrganizationSummary,
+    Page,
+    SavedEventItem,
+    SaveStatus,
+    SharingDefaultsOut,
+    SharingDefaultsUpdate,
+    SharingLevels,
+    UserProfileOut,
+    UserSearchItem,
+)
+from timeutil import utc_now
 
 router = APIRouter(tags=["users"])
 
@@ -48,6 +64,74 @@ def my_following(db: db_dependency, user: user_dependency):
         .where(Follow.user_id == user.id)
         .order_by(Organization.name, Organization.id)
     ).all()
+
+
+def _default_levels(user: models.User) -> dict[str, str]:
+    return {"class": user.default_share_class, "personal": user.default_share_personal, "event": user.default_share_event}
+
+
+@router.get("/users/me/sharing-defaults", response_model=SharingLevels)
+def get_sharing_defaults(user: user_dependency):
+    """The share levels copied to each new friend."""
+    return _default_levels(user)
+
+
+@router.patch("/users/me/sharing-defaults", response_model=SharingDefaultsOut)
+def update_sharing_defaults(body: SharingDefaultsUpdate, db: db_dependency, user: user_dependency):
+    """Change only the levels sent. Existing friends keep theirs unless apply_to_existing_friends is true."""
+    changes = body.model_dump(by_alias=True, exclude_none=True, exclude={"apply_to_existing_friends"})
+    for kind, level in changes.items():
+        setattr(user, f"default_share_{kind}", level)
+
+    updated = 0
+    if body.apply_to_existing_friends and changes:
+        # My side of every friendship (what I share with them), in one UPDATE.
+        Friendship = models.Friendship
+        result = db.execute(
+            update(Friendship)
+            .where(Friendship.user_id == user.id)
+            .values({f"share_{kind}": level for kind, level in changes.items()})
+        )
+        updated = result.rowcount
+    db.commit()
+    return {"defaults": _default_levels(user), "updated_friend_count": updated}
+
+
+@router.get("/users/me/saved-events", response_model=Page[SavedEventItem])
+def my_saved_events(
+    db: db_dependency,
+    user: user_dependency,
+    status: Optional[SaveStatus] = None,
+    upcoming: Annotated[bool, Query(description="Only events that have not ended yet")] = False,
+    cursor: Optional[str] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    """Events I saved, by start time. Cancelled ones stay, so the app can tell me they were cancelled."""
+    Event, Save = models.Event, models.EventSave
+    stmt = (
+        select(Event, Save.status)
+        .join(Save, and_(Save.event_id == Event.id, Save.user_id == user.id))
+        .options(joinedload(Event.category), joinedload(Event.organization))
+        .where(Event.status != "HIDDEN")
+    )
+    if status is not None:
+        stmt = stmt.where(Save.status == status)
+    if upcoming:
+        stmt = stmt.where(Event.end_at > utc_now())
+    if cursor:
+        cursor_start, cursor_id = decode_cursor(cursor)
+        stmt = stmt.where(or_(Event.start_at > cursor_start, and_(Event.start_at == cursor_start, Event.id > cursor_id)))
+
+    rows = db.execute(stmt.order_by(Event.start_at, Event.id).limit(limit + 1)).all()
+    page = rows[:limit]
+    last_event = page[-1][0] if page else None
+    return {
+        "items": [
+            {**EventListItem.model_validate(event).model_dump(), "save_status": save_status}
+            for event, save_status in page
+        ],
+        "next_cursor": encode_cursor(last_event.start_at, last_event.id) if len(rows) > limit else None,
+    }
 
 
 # --- Search -------------------------------------------------------------------
@@ -113,3 +197,19 @@ def search_users(
         }
         for found in users
     ]
+
+
+# --- Someone's profile (keep this route last) ----------------------------------
+
+@router.get("/users/{user_id}", response_model=UserProfileOut)
+def get_user(user_id: int, db: db_dependency, user: user_dependency):
+    found = db.get(models.User, user_id)
+    if found is None:
+        raise APIError(404, "USER_NOT_FOUND", "User not found.")
+    status = "SELF" if found.id == user.id else _friend_statuses(db, user.id, [found.id])[found.id]
+    return {
+        "id": found.id,
+        "display_name": found.display_name,
+        "profile_image_url": found.profile_image_url,
+        "friend_status": status,
+    }

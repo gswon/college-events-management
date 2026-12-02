@@ -153,3 +153,16 @@ def make_entry(session: Session, user: models.User, start_at: datetime, end_at: 
     session.add(entry)
     session.flush()
     return entry
+
+
+def befriend(session: Session, owner: models.User, viewer: models.User, **owner_levels) -> None:
+    """Make two users friends. The owner -> viewer row gets owner_levels; the reverse row gets the defaults."""
+    defaults = dict(share_class="DETAILS", share_personal="BUSY", share_event="DETAILS")
+    session.add(models.Friendship(user_id=owner.id, friend_id=viewer.id, **{**defaults, **owner_levels}))
+    session.add(models.Friendship(user_id=viewer.id, friend_id=owner.id, **defaults))
+    session.flush()
+
+
+def make_save(session: Session, user: models.User, event: models.Event, status: str = "GOING") -> None:
+    session.add(models.EventSave(user_id=user.id, event_id=event.id, status=status))
+    session.flush()

@@ -103,3 +103,13 @@ def get_optional_user(
 
 
 optional_user_dependency = Annotated[Optional[models.User], Depends(get_optional_user)]
+
+
+def get_admin_user(user: user_dependency) -> models.User:
+    """The current user, who must have role ADMIN (set with scripts/set_role.py)."""
+    if user.role != "ADMIN":
+        raise APIError(403, "FORBIDDEN", "Admins only.")
+    return user
+
+
+admin_dependency = Annotated[models.User, Depends(get_admin_user)]
