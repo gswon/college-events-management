@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import select
 
 import models
-from tests.conftest import as_user, assert_error, at, make_event, make_user
+from tests.conftest import as_user, assert_error, at, befriend, make_event, make_user
 
 
 def save_url(event) -> str:
@@ -101,17 +101,6 @@ def test_save_errors(client, db):
 
 
 # --- Event detail: my save status and friends going ----------------------------
-
-def befriend(db, friend, me, share_event="DETAILS") -> None:
-    """friend shares events with me at share_event; I share defaults back."""
-    db.add_all([
-        models.Friendship(user_id=friend.id, friend_id=me.id, share_class="DETAILS", share_personal="BUSY",
-                          share_event=share_event),
-        models.Friendship(user_id=me.id, friend_id=friend.id, share_class="DETAILS", share_personal="BUSY",
-                          share_event="DETAILS"),
-    ])
-    db.flush()
-
 
 def detail(client, event, viewer=None):
     headers = as_user(viewer) if viewer else {}

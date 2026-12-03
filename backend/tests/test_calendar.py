@@ -2,21 +2,13 @@ from sqlalchemy import event
 
 import models
 from database import engine
-from tests.conftest import as_user, assert_error, at, make_entry, make_event, make_user
+from tests.conftest import as_user, assert_error, at, befriend, make_entry, make_event, make_user
 
 RANGE = {"start": "2099-01-10T00:00:00Z", "end": "2099-01-11T00:00:00Z"}
 
 
 def save(db, user, event, status="GOING") -> None:
     db.add(models.EventSave(user_id=user.id, event_id=event.id, status=status))
-    db.flush()
-
-
-def befriend(db, owner, viewer, **owner_levels) -> None:
-    """The owner -> viewer row gets owner_levels; the reverse row gets the defaults."""
-    defaults = dict(share_class="DETAILS", share_personal="BUSY", share_event="DETAILS")
-    db.add(models.Friendship(user_id=owner.id, friend_id=viewer.id, **{**defaults, **owner_levels}))
-    db.add(models.Friendship(user_id=viewer.id, friend_id=owner.id, **defaults))
     db.flush()
 
 

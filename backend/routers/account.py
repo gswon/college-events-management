@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, NoReturn, Optional
 
 from fastapi import APIRouter
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 import models
@@ -18,6 +18,7 @@ from database import db_dependency
 from errors import APIError
 from schemas import (
     AuthSession,
+    DeleteMeIn,
     EmailIn,
     LoginIn,
     MeOut,
@@ -226,6 +227,29 @@ def change_password(body: PasswordChangeIn, db: db_dependency, token: token_depe
         _raise(exc)
     _end_session_quietly(new_token, "others")
     return _session_out(db, session)
+
+
+@router.delete("/users/me", status_code=204)
+def delete_me(body: DeleteMeIn, db: db_dependency, token: token_dependency, user: user_dependency):
+    """Close the account: the Supabase user and every row of mine (entries, saves, friends, follows).
+
+    The password is checked first. Supabase goes before MySQL: if the MySQL delete then fails,
+    the leftover row can no longer log in and a retry finishes the job. The other order could leave
+    a live login whose data is already gone, and the next login would quietly recreate an empty row.
+    """
+    try:
+        session = supabase_auth.sign_in(token.email or user.email, body.password)
+    except SupabaseAuthError as exc:
+        _raise(exc, {"invalid_credentials": INVALID_CURRENT_PASSWORD})
+    try:
+        supabase_auth.delete_user(token.auth_uid)
+    except SupabaseAuthError as exc:
+        if exc.code != "user_not_found":  # already gone in Supabase: just finish the MySQL side
+            _end_session_quietly(session["access_token"], "local")
+            _raise(exc)
+    # ON DELETE CASCADE removes everything that belongs to the user.
+    db.execute(delete(models.User).where(models.User.id == user.id))
+    db.commit()
 
 
 @router.post("/auth/password/forgot", status_code=204)
