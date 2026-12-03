@@ -152,7 +152,7 @@ def test_store_writes_only_existing_columns():
 def test_source_codes():
     codes = {m.SOURCE for m in SOURCES.values()}
     assert codes == {"NYU_EVENTS", "WASSERMAN", "ATHLETICS", "ACADEMIC", "TECH_NYU",
-                     "PRINCETON_EVENTS", "PRINCETON_ATHLETICS"}
+                     "PRINCETON_EVENTS", "PRINCETON_ATHLETICS", "NEWSCHOOL_EVENTS"}
     assert {m.COLLEGE for m in SOURCES.values()} <= COLLEGES
     assert all(len(c) <= 50 and c.isupper() for c in codes)
 

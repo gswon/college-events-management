@@ -11,7 +11,7 @@ CATEGORIES = {"SOCIAL", "CAREER", "SPORTS", "ACADEMIC", "ARTS", "WELLNESS", "OTH
 # 크롤러가 쓰는 상태. HIDDEN 은 관리자 전용이라 크롤러가 만들지 않는다.
 STATUSES = {"ACTIVE", "CANCELLED"}
 # colleges.code (schema_colleges.sql 의 초기값과 같아야 한다). 소스 모듈마다 COLLEGE 로 지정한다.
-COLLEGES = {"NYU", "PRINCETON"}
+COLLEGES = {"NYU", "PRINCETON", "NEWSCHOOL"}
 
 DEFAULT_DURATION = timedelta(hours=1)   # 종료 시각이 없으면 start_at + 1시간
 

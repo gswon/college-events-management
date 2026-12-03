@@ -53,7 +53,7 @@ RULES: list[tuple[str, re.Pattern]] = [
                      r"supplemental learning")),
     # 종목 이름, 또는 프로팀 'Nets vs. 76ers' / 'Rangers V. Devils' (법률 사건명 'A v. B', 'Star Wars vs ...' 는 아님)
     ("SPORTS", re.compile(r"\b(basketball|football|hockey|soccer|baseball|volleyball|tennis|wrestling|lacrosse|"
-                          r"softball|squash|swim meet|track meet|game day)\b|"
+                          r"softball|squash|pickleball|swim meet|track meet|game day)\b|"
                           r"\b(nets|knicks|rangers|islanders|devils|jets|giants|yankees|mets|liberty|nycfc|red bulls|"
                           r"princeton|nyu)\s+(vs\.?|v\.)\s", re.I)),
     ("SOCIAL", _kw(r"socials?", r"mixer", r"party", r"dinner", r"lunch", r"brunch", r"breakfast", r"happy hour",

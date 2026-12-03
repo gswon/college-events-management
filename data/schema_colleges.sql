@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS colleges (
 -- id 를 고정한다 (events.college_id 기본값 1 = NYU). 이름 등은 다시 실행하면 이 값으로 맞춘다.
 INSERT INTO colleges (id, code, name, short_name, location, timezone, website_url) VALUES
   (1, 'NYU',       'New York University',  'NYU',       'New York, NY',  'America/New_York', 'https://www.nyu.edu'),
-  (2, 'PRINCETON', 'Princeton University', 'Princeton', 'Princeton, NJ', 'America/New_York', 'https://www.princeton.edu')
+  (2, 'PRINCETON', 'Princeton University', 'Princeton', 'Princeton, NJ', 'America/New_York', 'https://www.princeton.edu'),
+  (3, 'NEWSCHOOL', 'The New School',       'New School', 'New York, NY', 'America/New_York', 'https://www.newschool.edu')
 AS new
 ON DUPLICATE KEY UPDATE
   name = new.name, short_name = new.short_name, location = new.location,

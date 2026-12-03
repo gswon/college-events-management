@@ -71,7 +71,7 @@ def test_schema_applies_cleanly_and_is_idempotent(conn):
     assert len(tables) == 15                    # 앱 12 + colleges + raw_events + ingest_runs
     apply(conn, "all")
     assert q(conn, "SELECT COUNT(*) FROM event_categories")[0][0] == 7
-    assert q(conn, "SELECT id, code FROM colleges ORDER BY id") == ((1, "NYU"), (2, "PRINCETON"))
+    assert q(conn, "SELECT id, code FROM colleges ORDER BY id") == ((1, "NYU"), (2, "PRINCETON"), (3, "NEWSCHOOL"))
     assert q(conn, "SELECT @@session.time_zone")[0][0] == "+00:00"
 
 
@@ -110,14 +110,16 @@ def test_college_columns_added_to_existing_database(conn):
         q(conn, "UPDATE events SET college_id = 99 WHERE external_id = 'old-1'")
 
 
-def test_princeton_sources_into_mysql(web, conn):
+def test_princeton_and_newschool_sources_into_mysql(web, conn):
     run_source(conn, "nyu_events")
     run_source(conn, "princeton_events")
     run_source(conn, "princeton_athletics")
+    run_source(conn, "newschool_events")
 
     by_college = dict(q(conn, "SELECT c.code, COUNT(*) FROM events e JOIN colleges c ON c.id = e.college_id "
                               "GROUP BY c.code"))
-    assert by_college == {"NYU": 8, "PRINCETON": 9 + 4}
+    assert by_college == {"NYU": 8, "PRINCETON": 9 + 4, "NEWSCHOOL": 11}
+    assert ev(conn, "12509333", "status", "college_id") == ("CANCELLED", 3)
     assert dict(q(conn, "SELECT source, college_id FROM events WHERE source LIKE 'PRINCETON%%' "
                         "GROUP BY source, college_id")) == {"PRINCETON_EVENTS": 2, "PRINCETON_ATHLETICS": 2}
 
@@ -130,7 +132,8 @@ def test_princeton_sources_into_mysql(web, conn):
     # 단체도 학교별. NYU 쪽 단체는 college_id 1 그대로
     orgs = {slug: college for slug, college in q(conn, "SELECT slug, college_id FROM organizations")}
     assert orgs["princeton-athletics"] == 2 and orgs["princeton-lewis-center-arts"] == 2
-    assert {c for s, c in orgs.items() if not s.startswith("princeton-")} == {1}
+    assert orgs["newschool-narwhal-new-york"] == 3
+    assert {c for s, c in orgs.items() if not s.startswith(("princeton-", "newschool-"))} == {1}
 
 
 def test_all_sources_into_mysql(web, conn):
