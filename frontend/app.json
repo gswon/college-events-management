@@ -1,13 +1,14 @@
 {
   "expo": {
-    "name": "NYU Event Calendar",
+    "name": "vabo",
     "slug": "nyu-event-calendar",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.dpark7.nyu-event-calendar"
+      "bundleIdentifier": "com.dpark7.nyu-event-calendar",
+      "icon": "./assets/vabo-icon.png"
     },
     "android": {},
     "plugins": [
@@ -22,6 +23,7 @@
       ],
       "@react-native-community/datetimepicker",
       "expo-secure-store"
-    ]
+    ],
+    "icon": "./assets/vabo-icon.png"
   }
 }

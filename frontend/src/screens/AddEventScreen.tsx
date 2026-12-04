@@ -74,21 +74,45 @@ export default function AddEventScreen({
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [datePickerMonth, setDatePickerMonth] = useState(new Date(date.getFullYear(), date.getMonth(), 1));
   const [draftTime, setDraftTime] = useState(new Date());
+  // VABO_LIVE_TIME_PREVIEW_V1: keep uncommitted Start/End times while editing.
+  const [draftStartTime, setDraftStartTime] = useState(startTime);
+  const [draftEndTime, setDraftEndTime] = useState(endTime);
   const [timeSelection, setTimeSelection] = useState<'start' | 'end'>('start');
 
-  function openTimePicker(which: 'start' | 'end') {
-    const [hour, minute] = (which === 'start' ? startTime : endTime).split(':').map(Number);
+  function timeForWheel(time: string) {
+    const [hour, minute] = time.split(':').map(Number);
     const value = new Date(date);
     value.setHours(hour, minute, 0, 0);
-    setDraftTime(value);
+    return value;
+  }
+
+  function openTimePicker(which: 'start' | 'end') {
+    // Start a new, cancellable editing session with both current times.
+    setDraftStartTime(startTime);
+    setDraftEndTime(endTime);
+    setDraftTime(timeForWheel(which === 'start' ? startTime : endTime));
     setTimeSelection(which);
     setActiveTimePicker(which);
   }
 
+  function switchTimeSelection(which: 'start' | 'end') {
+    if (which === timeSelection) return;
+    // Preserve the other field's unsaved wheel selection.
+    setDraftTime(timeForWheel(which === 'start' ? draftStartTime : draftEndTime));
+    setTimeSelection(which);
+  }
+
+  function updateDraftTime(value: Date) {
+    setDraftTime(value);
+    const preview = hhmm(value);
+    if (timeSelection === 'start') setDraftStartTime(preview);
+    else setDraftEndTime(preview);
+  }
+
   function applyTime() {
-    const time = hhmm(draftTime);
-    if (timeSelection === 'start') setStartTime(time);
-    else setEndTime(time);
+    // Commit both previews only when the user taps Set Time.
+    setStartTime(draftStartTime);
+    setEndTime(draftEndTime);
     setActiveTimePicker(null);
   }
   function formatTime(value: string) {
@@ -336,10 +360,10 @@ export default function AddEventScreen({
                 <Pressable
                   key={which}
                   style={[styles.timeBox, timeSelection === which && styles.activeTimeBox]}
-                  onPress={() => openTimePicker(which)}
+                  onPress={() => switchTimeSelection(which)}
                 >
                   <Text style={[styles.timeLabel, timeSelection === which && styles.activeTimeText]}>{which === 'start' ? 'Start' : 'End'}</Text>
-                  <Text style={[styles.timeInput, timeSelection === which && styles.activeTimeText]}>{formatTime(which === 'start' ? startTime : endTime)}</Text>
+                  <Text style={[styles.timeInput, timeSelection === which && styles.activeTimeText]}>{formatTime(which === 'start' ? draftStartTime : draftEndTime)}</Text>
                 </Pressable>
               ))}
             </View>
@@ -349,10 +373,10 @@ export default function AddEventScreen({
               mode="time"
               display="spinner"
               minuteInterval={5}
-              onValueChange={(_, value) => {if(value) setDraftTime(value);}}
+              onValueChange={(_, value) => { if (value) updateDraftTime(value); }}
               style={styles.nativeTimePicker}
             />
-            <Text style={styles.timeSummary}>{formatTime(startTime)}–{formatTime(endTime)}</Text>
+            <Text style={styles.timeSummary}>{formatTime(draftStartTime)}–{formatTime(draftEndTime)}</Text>
             <Pressable style={styles.saveButton} onPress={applyTime}><Text style={styles.saveText}>Set Time</Text></Pressable>
           </View>
         </View>

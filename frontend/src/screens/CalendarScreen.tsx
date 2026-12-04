@@ -1,8 +1,7 @@
 import AddEventScreen, { type PersonalEvent } from './AddEventScreen';
-import AddFriendsSheet from './AddFriendsSheet';
 import FriendProfileSheet from './FriendProfileSheet';
-import { FIGMA_FRIENDS_PREVIEW, FIGMA_USERS, useHiddenPreviewFriends } from '../data/figmaFriendsPreview';
-import { useEffect, useState } from 'react';
+import { getFriendColors } from '../services/friendColors'; // VABO_FIGMA_FRIEND_PASTELS_V1
+import { useEffect, useRef, useState } from 'react';
 
 import {
   ActivityIndicator,
@@ -17,8 +16,15 @@ import {
 import { Feather } from '@expo/vector-icons';
 
 import { createApi } from '../services/api';
-import { calendarFriendsApi } from '../services/calendarFriendsApi';
+import { calendarFriendsApi, type CalendarItem, type UserCalendar } from '../services/calendarFriendsApi';
 import type { CampusEvent } from '../data/events';
+
+// VABO_FRIEND_QA_PASTEL_V2: temporary visual-only friends; NEVER send these IDs to the API.
+declare const __DEV__: boolean;
+const VABO_QA_FRIEND_NAMES = [
+  'Maya Chen', 'Leo Martinez', 'Priya Shah', 'Sarah Lee', 'Daniel Park',
+  'Emily Chen', 'Alex Kim', 'Michelle Wang', 'Fake Friend Nine', 'Fake Friend Ten',
+] as const;
 
 declare const process: { env: { EXPO_PUBLIC_API_BASE_URL?: string } };
 const api = createApi(process.env.EXPO_PUBLIC_API_BASE_URL || 'http://127.0.0.1:8002', () => undefined);
@@ -58,6 +64,46 @@ function formatEventTime(event: CalendarEvent) {
     ? `${formatter.format(start)}–${formatter.format(end)}`
     : formatter.format(start);
 }
+
+// Friend dots and avatar initials share exactly the same accent from the approved design.
+// VABO_FIGMA_FRIENDS_CALENDAR_QA_V4: Figma Friends Calendar avatar states.
+// Selected: pale tint + thin distinct outline. Unselected: neutral gray, no ring.
+// Exact sample colors came from the supplied October Figma screenshot.
+const VABO_CALENDAR_FIGMA_AVATARS: Record<string, { fill: string; outline: string }> = {
+  'maya chen': { fill: '#F4FAFC', outline: '#91BDD0' },
+  'leo martinez': { fill: '#FFF8F5', outline: '#D8AA94' },
+  'priya shah': { fill: '#F6FAF8', outline: '#A9C8B8' },
+  'sarah lee': { fill: '#FCF6F8', outline: '#D9B2C2' },
+  'daniel park': { fill: '#FCFAF5', outline: '#D4C198' },
+  'emily chen': { fill: '#F3FAFB', outline: '#9DCBD0' },
+  'alex kim': { fill: '#F4F9FC', outline: '#A9C5D6' },
+  'michelle wang': { fill: '#FDF7F4', outline: '#DEB9A5' },
+};
+function vaboCalendarFriendAvatarColors(name: string) {
+  const base = getFriendColors(name);
+  return VABO_CALENDAR_FIGMA_AVATARS[name.trim().toLowerCase()] ?? {
+    fill: base.background,
+    outline: base.accent,
+  };
+}
+
+function getFriendAccent(friends: { id: number; name: string }[], friendId: number): string {
+  const person = friends.find(friend => friend.id === friendId);
+  return getFriendColors(person?.name ?? `Friend ${friendId}`).accent;
+}
+
+// Shared-event blocks can cross midnight. The same overlap rule drives both
+// the dots on a date and the schedule shown when that date is selected.
+function overlapsCalendarDay(item: CalendarItem, dayStart: Date, dayEnd: Date): boolean {
+  const start = new Date(item.start_at);
+  if (!Number.isFinite(start.getTime())) return false;
+  const rawEnd = new Date(item.end_at);
+  const end = Number.isFinite(rawEnd.getTime()) && rawEnd > start
+    ? rawEnd
+    : new Date(start.getTime() + 1);
+  return start < dayEnd && end > dayStart;
+}
+
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 function formatMonth(date: Date) {
@@ -93,6 +139,12 @@ export default function CalendarScreen({
   const [activeTab, setActiveTab] = useState<'My Calendar' | 'Friends'>(
     'My Calendar'
   );
+  // VABO_FRIEND_QA_PASTEL_V2: transient UI-only preview, no server data or storage changes.
+  const [friendQaOpen, setFriendQaOpen] = useState(false);
+  const [friendQaCount, setFriendQaCount] = useState(0);
+  const [friendQaDate, setFriendQaDate] = useState<Date | null>(null);
+  // VABO_FRIEND_QA_SCHEDULES_V3: these negative IDs never reach the backend.
+  const [friendQaSelectedIds, setFriendQaSelectedIds] = useState<number[]>([]);
 
   const [showAddEvent, setShowAddEvent] = useState(false);
   const [lastSavedEventId, setLastSavedEventId] = useState<string | null>(null);
@@ -114,8 +166,6 @@ export default function CalendarScreen({
       clearTimeout(highlightTimer);
     };
   }, [lastSavedEventId]);
-  const [showAddFriends, setShowAddFriends] = useState(false);
-  const [previewProfileId, setPreviewProfileId] = useState<string | null>(null);
   const [profileFriend, setProfileFriend] = useState<{ id: number; name: string } | null>(null);
   const [editingEvent, setEditingEvent] = useState<PersonalEvent | null>(null);
   // Legacy device-only events are intentionally not displayed in authenticated accounts.
@@ -125,27 +175,13 @@ export default function CalendarScreen({
     { id: number; name: string }[]
   >([]);
   const [selectedFriendIds, setSelectedFriendIds] = useState<number[]>([]);
-  const hiddenPreviewIds = useHiddenPreviewFriends();
-  const [selectedPreviewIds, setSelectedPreviewIds] = useState<string[]>([]);
-  const previewFriends = FIGMA_FRIENDS_PREVIEW
-    ? FIGMA_USERS.filter(person => person.state === 'friend' && !hiddenPreviewIds.includes(person.id))
-    : [];
-
+  // Auto-select accepted friends on entry, but preserve deliberate user changes.
+  const friendSelectionTouched = useRef(false);
   const [overlayItems, setOverlayItems] = useState<
     { userId: number; name: string; item: import('../services/calendarFriendsApi').CalendarItem }[]
   >([]);
   const [overlayLoading, setOverlayLoading] = useState(false);
   const [overlayError, setOverlayError] = useState<string | null>(null);
-  // FRIEND_SCHEDULE_DEMO_V1: Visual QA only. Never writes to Backend or AsyncStorage.
-  // Select a demo number in Friends; on the 20th of the displayed month the
-  // Calendar marker and example event cards show the same number of friends.
-  const [demoFriendCount, setDemoFriendCount] = useState<0 | 3 | 7 | 8 | 10>(0);
-  const demoFriendNames = [
-    'Alex Kim', 'Jordan Lee', 'Taylor Park', 'Morgan Chen', 'Casey Nguyen',
-    'Riley Patel', 'Jamie Rivera', 'Avery Shah', 'Skyler Davis', 'Quinn Wong',
-  ];
-
-
   const [backendEvents, setBackendEvents] = useState<PersonalEvent[]>([]);
   const allPersonalEvents = [...personalEvents, ...backendEvents];
   function hasPersonalEvent(day: number) {
@@ -306,10 +342,6 @@ const selectedEvents = events
   );
 
   useEffect(() => {
-    setSelectedPreviewIds(previous => previous.filter(id => !hiddenPreviewIds.includes(id)));
-  }, [hiddenPreviewIds]);
-
-  useEffect(() => {
     if (activeTab !== 'Friends') return;
 
     let active = true;
@@ -324,11 +356,13 @@ const selectedEvents = events
         }));
 
         setOverlayFriends(available);
-        setSelectedFriendIds((previous) =>
-          previous.filter((id) =>
-            available.some((friend) => friend.id === id)
-          )
-        );
+        setSelectedFriendIds((previous) => {
+          const availableIds = available.slice(0, 10).map(friend => friend.id);
+          // A fresh Friends Calendar must actually request friends' schedules;
+          // otherwise the old empty default showed no date markers.
+          if (!friendSelectionTouched.current) return availableIds;
+          return previous.filter(id => available.some(friend => friend.id === id));
+        });
       })
       .catch((err) => {
         if (active) {
@@ -345,52 +379,82 @@ const selectedEvents = events
     if (activeTab !== 'Friends' || selectedFriendIds.length === 0) {
       setOverlayItems([]);
       setOverlayLoading(false);
+      setOverlayError(null);
       return;
     }
 
     let active = true;
     setOverlayLoading(true);
     setOverlayError(null);
+    // Clear stale markers immediately when the selected set or month changes.
+    setOverlayItems([]);
 
     const start = new Date(year, month, 1).toISOString();
     const end = new Date(year, month + 1, 1).toISOString();
 
-    calendarFriendsApi
-      .getCalendarOverlay(selectedFriendIds, start, end)
-      .then((calendars) => {
+    async function loadFriendsOverlay() {
+      let calendars: UserCalendar[] = [];
+      let overlayFailure: unknown = null;
+      try {
+        calendars = await calendarFriendsApi.getCalendarOverlay(selectedFriendIds, start, end);
+        if (!Array.isArray(calendars)) calendars = [];
+      } catch (error) {
+        overlayFailure = error;
+      }
+
+      if (!active) return;
+      const selected = new Set(selectedFriendIds);
+      const byId = new Map<number, CalendarItem[]>();
+      for (const calendar of calendars) {
+        if (Array.isArray(calendar.items)) byId.set(calendar.user_id, calendar.items);
+      }
+
+      // Some backends omit friends with empty/partial overlay responses.
+      // The individual calendar endpoint is the same authorized, sharing-aware
+      // API used by FriendCalendarScreen, so use it only as a fallback.
+      const missing = selectedFriendIds.filter(id => !(byId.get(id)?.length));
+      let fallbackSucceeded = false;
+      if (missing.length > 0) {
+        const results = await Promise.allSettled(
+          missing.map(id => calendarFriendsApi.getFriendCalendar(id, start, end))
+        );
         if (!active) return;
+        results.forEach((result, index) => {
+          if (result.status === 'fulfilled' && Array.isArray(result.value)) {
+            fallbackSucceeded = true;
+            byId.set(missing[index], result.value);
+          }
+        });
+      }
 
-        const selected = new Set(selectedFriendIds);
-        const combined = calendars
-          .filter(
-            (calendar) =>
-              calendar.user_id === currentUserId ||
-              selected.has(calendar.user_id)
-          )
-          .flatMap((calendar) => {
-            const isMine = calendar.user_id === currentUserId;
-            const friend = overlayFriends.find(
-              (item) => item.id === calendar.user_id
-            );
+      if (overlayFailure && !fallbackSucceeded) {
+        throw overlayFailure;
+      }
 
-            return calendar.items.map((item) => ({
-              userId: calendar.user_id,
-              name: isMine
-                ? 'My calendar'
-                : friend?.name ?? `User ${calendar.user_id}`,
-              item,
-            }));
-          });
+      const allCalendars: UserCalendar[] = [
+        ...calendars.filter(calendar => calendar.user_id === currentUserId),
+        ...selectedFriendIds.map(id => ({ user_id: id, items: byId.get(id) ?? [] })),
+      ];
 
-        setOverlayItems(combined);
-      })
-      .catch((err) => {
-        if (active) {
-          setOverlayError(
-            err instanceof Error ? err.message : 'Could not load schedules.'
-          );
-          setOverlayItems([]);
-        }
+      const combined = allCalendars
+        .filter(calendar => calendar.user_id === currentUserId || selected.has(calendar.user_id))
+        .flatMap(calendar => {
+          const isMine = calendar.user_id === currentUserId;
+          const friend = overlayFriends.find(item => item.id === calendar.user_id);
+          return calendar.items.map(item => ({
+            userId: calendar.user_id,
+            name: isMine ? 'My calendar' : friend?.name ?? `User ${calendar.user_id}`,
+            item,
+          }));
+        });
+      if (active) setOverlayItems(combined);
+    }
+
+    void loadFriendsOverlay()
+      .catch(error => {
+        if (!active) return;
+        setOverlayError(error instanceof Error ? error.message : 'Could not load schedules.');
+        setOverlayItems([]);
       })
       .finally(() => {
         if (active) setOverlayLoading(false);
@@ -399,13 +463,64 @@ const selectedEvents = events
     return () => { active = false; };
   }, [activeTab, year, month, selectedFriendIds, overlayFriends, currentUserId]);
 
-  const selectedOverlayItems = overlayItems
-    .filter(({ item }) => {
-      const start = new Date(item.start_at);
-      const end = new Date(item.end_at);
-      return start <= selectedDate && end > selectedDate ||
-        isSameDay(start, selectedDate);
-    })
+  // VABO_FRIEND_QA_SCHEDULES_V3: strictly local, deterministic test data.
+  // Negative IDs and simulated events are NEVER passed to calendarFriendsApi.
+  const friendQaActive = __DEV__ && activeTab === 'Friends' && friendQaCount > 0 && friendQaDate !== null;
+  const friendQaFriends = Array.from({ length: friendQaCount }, (_, index) => ({
+    id: -(index + 1),
+    name: VABO_QA_FRIEND_NAMES[index],
+  }));
+  const friendsForCalendar = friendQaActive ? friendQaFriends : overlayFriends;
+  const friendIdsForCalendar = friendQaActive ? friendQaSelectedIds : selectedFriendIds;
+  const friendQaEntries: { userId: number; name: string; item: CalendarItem }[] = [];
+  if (friendQaActive && friendQaDate !== null) {
+    const anchor = friendQaDate;
+    // Sample classes are intentionally spread across a few days, including
+    // multiple friends at the SAME time, so the schedule list is testable.
+    const templates: { title: string; kind: CalendarItem['type']; location: string; hour: number; minute: number; duration: number }[] = [
+      { title: 'Computer Science Lecture', kind: 'CLASS', location: 'Courant Institute · Room 101', hour: 10, minute: 0, duration: 90 },
+      { title: 'Economics Seminar', kind: 'CLASS', location: 'Bobst Library', hour: 10, minute: 30, duration: 75 },
+      { title: 'Team Project Meeting', kind: 'PERSONAL', location: 'Kimmel Center', hour: 11, minute: 0, duration: 60 },
+      { title: 'Lab Session', kind: 'CLASS', location: 'NYU Science Building', hour: 10, minute: 0, duration: 120 },
+      { title: 'Office Hours', kind: 'PERSONAL', location: 'Silver Center', hour: 13, minute: 15, duration: 45 },
+      { title: 'Study Group', kind: 'EVENT', location: 'Bobst · Study Room', hour: 14, minute: 0, duration: 90 },
+      { title: 'Library Time', kind: 'BUSY', location: '', hour: 15, minute: 0, duration: 60 },
+      { title: 'Club Workshop', kind: 'EVENT', location: 'Tisch Hall', hour: 16, minute: 0, duration: 60 },
+      { title: 'Math Recitation', kind: 'CLASS', location: 'Warren Weaver Hall', hour: 9, minute: 0, duration: 50 },
+      { title: 'Career Event', kind: 'PERSONAL', location: 'Wasserman Center', hour: 12, minute: 0, duration: 60 },
+    ];
+    const addMock = (friendIndex: number, dayOffset: number, sequence: number, hourDelta: number = 0) => {
+      if (!friendQaSelectedIds.includes(-(friendIndex + 1))) return;
+      const details = templates[friendIndex];
+      const date = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + dayOffset);
+      const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), details.hour + hourDelta, details.minute);
+      const end = new Date(start.getTime() + details.duration * 60 * 1000);
+      friendQaEntries.push({
+        userId: -(friendIndex + 1),
+        name: VABO_QA_FRIEND_NAMES[friendIndex],
+        item: {
+          id: -(1000 + friendIndex * 10 + sequence), type: details.kind,
+          title: details.title, location: details.location,
+          start_at: start.toISOString(), end_at: end.toISOString(), is_all_day: false,
+        },
+      });
+    };
+    // Main day: 4 friends -> centered +4 and four visible schedule cards.
+    for (let i = 0; i < friendQaCount; i += 1) addMock(i, 0, 0);
+    // Neighbor dates demonstrate 1, 3, 4 +N, and empty days.
+    addMock(0, -1, 1, 1);
+    for (let i = 0; i < Math.min(friendQaCount, 3); i += 1) addMock(i, 1, 2, 2);
+    for (let i = 0; i < Math.min(friendQaCount, 4); i += 1) addMock(i, 2, 3, -1);
+    if (friendQaCount > 0) addMock(0, 7, 4, 0);
+  }
+  const displayOverlayItems = friendQaActive ? friendQaEntries : overlayItems;
+
+  const selectedOverlayItems = displayOverlayItems
+    .filter(({ item }) => overlapsCalendarDay(
+      item,
+      new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate()),
+      new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate() + 1),
+    ))
     .sort(
       (a, b) =>
         new Date(a.item.start_at).getTime() -
@@ -709,21 +824,21 @@ const selectedEvents = events
             selectedDate.getDate() === day;
 
 
-          // Keep the dark background behind white +8/+10 rings,
-          // even when a different date is selected.
-          const actualFriendCount = new Set(
-            overlayItems
-              .filter(({ item }) =>
-                new Date(item.start_at) < new Date(year, month, day + 1) &&
-                new Date(item.end_at) > new Date(year, month, day)
-              )
-              .map(({ userId }) => userId)
-          ).size;
-
-          const persistentRingDay =
-            activeTab === 'Friends' &&
-            ((demoFriendCount >= 8 && day === 20) ||
-              (demoFriendCount === 0 && actualFriendCount >= 8));
+          // One color per real friend, consistent with their avatar.
+          // Count distinct selected friends, not number of events.
+          const dayStart = new Date(year, month, day);
+          const dayEnd = new Date(year, month, day + 1);
+          const friendIdsForDay = friendsForCalendar
+            .filter(friend => friendIdsForCalendar.includes(friend.id))
+            .filter(friend => displayOverlayItems.some(({ userId, item }) =>
+              userId === friend.id && overlapsCalendarDay(item, dayStart, dayEnd)
+            ))
+            .map(friend => friend.id);
+          // VABO_FRIEND_QA_SCHEDULES_V3: both dot count and Shared Schedule derive from SAME entries.
+          const displayedFriendIdsForDay = friendIdsForDay;
+          const friendCountForDay = activeTab === 'Friends' ? displayedFriendIdsForDay.length : 0;
+          const showsFriendCount = activeTab === 'Friends' && friendCountForDay >= 4;
+          const persistentRingDay = showsFriendCount;
 
           return (
             <Pressable
@@ -741,17 +856,15 @@ const selectedEvents = events
                   style={[
                     styles.dayText,
                     (selected || persistentRingDay) && styles.selectedDayText,
+                    // VABO_FRIEND_DATE_GEOMETRY_V5: align date + dots to the Figma circle ratios.
+                    activeTab === 'Friends' && friendCountForDay >= 1 && friendCountForDay <= 3 && styles.friendDateNumberPosition,
+                    showsFriendCount && styles.friendCountCenteredText,
                   ]}
                 >
-                  {day}
+                  {showsFriendCount ? `+${friendCountForDay}` : day}
                 </Text>
                 {(() => {
-                  const dayStart = new Date(year, month, day);
-                  const dayEnd = new Date(year, month, day + 1);
-                  // In Friends, count unique friends with schedule entries, not individual events.
-                  const friendIds = Array.from(new Set(overlayItems
-                    .filter(({userId, item}) => userId !== currentUserId && new Date(item.start_at) < dayEnd && new Date(item.end_at) > dayStart)
-                    .map(({userId}) => userId))).sort((a,b) => a-b);
+                  // For 1–3 friends, show a dot in each friend's avatar color.
                   const myEventsCount = events.filter(event => {
                     const start = getEventDate(event);
                     const end = event.end_at ? new Date(event.end_at) : null;
@@ -759,8 +872,28 @@ const selectedEvents = events
                   }).length + allPersonalEvents.filter(event =>
                     new Date(event.start_at) < dayEnd && new Date(event.end_at) > dayStart
                   ).length;
-                  const count = activeTab === 'Friends' && demoFriendCount > 0 && day === 20 ? demoFriendCount : activeTab === 'Friends' ? friendIds.length : myEventsCount;
+                  const count = activeTab === 'Friends' ? friendCountForDay : myEventsCount;
                   if (!count) return null;
+                  // Friend markers: 1/2/3 distinct friends = 1/2/3 dots.
+                  // 4+ friends replace the date label with +N (no dots).
+                  if (activeTab === 'Friends') {
+                    if (friendCountForDay >= 4) return null;
+                    return (
+                      <View pointerEvents="none" style={styles.friendDotsRow}>
+                        {displayedFriendIdsForDay.map(friendId => {
+                          return <View key={friendId} style={[
+                            styles.friendDot,
+                            // VABO_FRIEND_DATE_GEOMETRY_V5: source screenshot uses light gray (#D2D2D3)
+                            // for the small dots inside the selected charcoal circle.
+                            // Other dates retain their existing pastel-outline marker palette.
+                            { backgroundColor: selected ? '#D2D2D3' : getFriendColors(
+                              friendsForCalendar.find(friend => friend.id === friendId)?.name ?? `Friend ${friendId}`
+                            ).accent },
+                          ]} />;
+                        })}
+                      </View>
+                    );
+                  }
                   if (count >= 8) {
                     return <View style={[styles.countRing, styles.selectedCountRing]}>
                       <Text style={styles.countRingText}>+{count}</Text>
@@ -779,7 +912,7 @@ const selectedEvents = events
                         position:'absolute',width:4,height:4,borderRadius:2,
                         left:19 + Math.cos(angle)*radius,
                         top:19 + Math.sin(angle)*radius,
-                        backgroundColor: selected ? '#FFFFFF' : activeTab === 'Friends' ? colors[i % colors.length] : '#1C1C1E',
+                        backgroundColor: selected ? '#FFFFFF' : '#1C1C1E',
                       }} />;
                     })}
                   </View>;
@@ -813,7 +946,7 @@ const selectedEvents = events
             </Text>
 
             <Pressable
-              onPress={() => setShowAddFriends(true)}
+              onPress={onOpenFriends}
               style={{
                 borderWidth: 1,
                 borderColor: '#E6E6E9',
@@ -852,33 +985,95 @@ const selectedEvents = events
               Choose friends to compare schedules with your own.
             </Text>
 
-            {/* FRIEND_SCHEDULE_DEMO_V1: Temporary mock schedule preview controls */}
-            <View style={{ marginBottom: 16, padding: 12, backgroundColor: '#F7F3FB', borderRadius: 9 }}>
-              <Text style={{ fontSize: 12, color: '#57068C', fontWeight: '700', marginBottom: 5 }}>
-                TEST PREVIEW — NOT REAL FRIENDS
-              </Text>
-              <Text style={{ fontSize: 11, color: '#686371', marginBottom: 9 }}>
-                Select 3, 7, 8 or 10; then tap day 20 to see matching mock schedules.
-              </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {([0, 3, 7, 8, 10] as const).map(n => (
-                  <Pressable key={`demo-${n}`} onPress={() => {
-                    setDemoFriendCount(n);
-                    if (n !== 0) setSelectedDate(new Date(year, month, 20));
+            {/* VABO_FRIEND_QA_PASTEL_V2: DEVELOPMENT-ONLY VISUAL COUNT TEST. */}
+            {__DEV__ && (
+              <View style={styles.friendQaSection}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle Friends Calendar visual QA"
+                  style={styles.friendQaToggle}
+                  onPress={() => {
+                    setFriendQaOpen(value => !value);
+                    setFriendQaCount(0);
+                    setFriendQaDate(null);
+                    setFriendQaSelectedIds([]);
                   }}
-                    style={{ paddingVertical: 7, paddingHorizontal: 11, borderRadius: 7,
-                      backgroundColor: demoFriendCount === n ? '#57068C' : '#FFFFFF',
-                      borderWidth: 1, borderColor: demoFriendCount === n ? '#57068C' : '#DBD5E4' }}>
-                    <Text style={{ fontSize: 11, fontWeight: '600',
-                      color: demoFriendCount === n ? '#FFFFFF' : '#51475D' }}>
-                      {n === 0 ? 'OFF' : `${n} friends`}
+                >
+                  <Feather name="sliders" size={13} color="#696974" />
+                  <Text style={styles.friendQaToggleText}>
+                    {friendQaOpen ? 'Hide test preview' : 'Test preview (QA only)'}
+                  </Text>
+                  <Feather name={friendQaOpen ? 'chevron-up' : 'chevron-down'} size={13} color="#696974" />
+                </Pressable>
+                {friendQaOpen && (
+                  <View style={styles.friendQaPanel}>
+                    <Text style={styles.friendQaTitle}>TEST PREVIEW — NOT REAL FRIENDS</Text>
+                    <Text style={styles.friendQaHint}>
+                      Demo classes and events appear below in Shared Schedule. Select 4 friends for +4;
+                      tap pastel-ring avatars to filter. Tiny white dots appear on selected dark days,
+                      and colored dots on white days, as in the Figma reference.
                     </Text>
-                  </Pressable>
-                ))}
+                    <View style={styles.friendQaChips}>
+                      {[0, 1, 2, 3, 4, 5, 7, 8, 10].map(number => (
+                        <Pressable
+                          key={number}
+                          accessibilityRole="button"
+                          accessibilityLabel={number === 0 ? 'Turn friend test off' : `Test ${number} friends`}
+                          onPress={() => {
+                            setFriendQaCount(number);
+                            setFriendQaDate(number > 0 ? new Date(selectedDate) : null);
+                            setFriendQaSelectedIds(Array.from({ length: number }, (_, index) => -(index + 1)));
+                          }}
+                          style={[styles.friendQaChip, friendQaCount === number && styles.friendQaChipActive]}
+                        >
+                          <Text style={[styles.friendQaChipText, friendQaCount === number && styles.friendQaChipTextActive]}>
+                            {number === 0 ? 'Off' : number}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    {friendQaCount > 0 && friendQaDate !== null && (
+                      <>
+                        <Text style={styles.friendQaHint}>
+                          Demo date: {formatSelectedDate(friendQaDate)}. Tap this day for overlapping class
+                          schedules; previous day has 1 friend, next day 3, and day +2 has up to 4.
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Move test to selected date"
+                          style={styles.friendQaMoveButton}
+                          onPress={() => setFriendQaDate(new Date(selectedDate))}
+                        >
+                          <Text style={styles.friendQaMoveText}>Move test to selected date</Text>
+                        </Pressable>
+                        <View style={styles.friendQaExamples}>
+                          {Array.from({ length: friendQaCount }, (_, index) => (
+                            <View key={index} style={styles.friendQaExampleRow}>
+                              <View style={[styles.friendQaAvatar, {
+                                backgroundColor: getFriendColors(VABO_QA_FRIEND_NAMES[index]).background,
+                              }]}>
+                                <Text style={[styles.friendQaAvatarText, {
+                                  color: getFriendColors(VABO_QA_FRIEND_NAMES[index]).accent,
+                                }]}>F{index + 1}</Text>
+                              </View>
+                              <Text style={styles.friendQaExampleText}>
+                                {VABO_QA_FRIEND_NAMES[index]} · {friendQaSelectedIds.includes(-(index + 1)) ? 'Showing' : 'Hidden'}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      </>
+                    )}
+                    <Text style={styles.friendQaDisclaimer}>
+                      TEST ONLY: demo events are not saved or shared. Tap any outlined avatar below to
+                      show or hide that friend's events. Off/Hide restores real friends and schedules.
+                    </Text>
+                  </View>
+                )}
               </View>
-            </View>
+            )}
 
-            {overlayFriends.length === 0 && previewFriends.length === 0 ? (
+            {friendsForCalendar.length === 0 ? (
               <Text style={styles.emptyMessage}>
                 No friends added yet.
               </Text>
@@ -891,54 +1086,15 @@ const selectedEvents = events
                   marginBottom: 22,
                 }}
               >
-                {previewFriends.map((person) => {
-                  const selected = selectedPreviewIds.includes(person.id);
-                  const initials = person.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
-                  return (
-                    <Pressable
-                      key={`figma-${person.id}`}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: selected }}
-                      accessibilityLabel={`${person.name}, Figma preview only`}
-                      accessibilityHint="Toggle preview selection; no real schedule is available"
-                      onPress={() => setSelectedPreviewIds(previous => previous.includes(person.id)
-                        ? previous.filter(id => id !== person.id)
-                        : [...previous, person.id])}
-                      onLongPress={() => { setPreviewProfileId(person.id); setShowAddFriends(true); }}
-                      style={{ alignItems: 'center', width: 68 }}
-                    >
-                      <View style={{ width: 43, height: 43, borderRadius: 22, borderWidth: selected ? 1 : 0,
-                        borderColor: '#9BC9DE', backgroundColor: selected ? person.color : '#F1F1F2',
-                        justifyContent: 'center', alignItems: 'center' }}>
-                        <Text style={{ color: selected ? '#537D95' : '#9999A2', fontSize: 11 }}>{initials}</Text>
-                      </View>
-                      <Text numberOfLines={1} style={{ marginTop: 7, fontSize: 10, color: '#8F8F98' }}>
-                        {person.name.split(' ')[0]}
-                      </Text>
-                      <View style={{ borderWidth: 1, borderColor: '#E5E5E8', backgroundColor: selected ? '#F7F7F8' : '#FFFFFF',
-                        borderRadius: 5, marginTop: 8, paddingVertical: 4, paddingHorizontal: 5 }}>
-                        <Text style={{ color: selected ? '#777780' : '#A4A4AD', fontSize: 9 }}>
-                          {selected ? '✓ Preview' : '+ Preview'}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-                {overlayFriends.map((friend, friendIndex) => {
-                  const selected = selectedFriendIds.includes(friend.id);
+                {friendsForCalendar.map((friend) => {
+                  const selected = friendIdsForCalendar.includes(friend.id);
 
-                  const avatarColors = [
-                    { border: '#9BC9DE', background: '#F2F8FB', text: '#537D95' },
-                    { border: '#CB927A', background: '#FFF7F3', text: '#A97158' },
-                    { border: '#D0D0D4', background: '#F1F1F2', text: '#9999A2' },
-                  ];
-
-                  const avatarColor =
-                    avatarColors[friendIndex % avatarColors.length];
+                  const friendColors = getFriendColors(friend.name);
+                  const figmaAvatar = vaboCalendarFriendAvatarColors(friend.name);
 
                   const firstName = friend.name.trim().split(/\s+/)[0];
 
-                  const duplicateFirstName = overlayFriends.some(
+                  const duplicateFirstName = friendsForCalendar.some(
                     (other) =>
                       other.id !== friend.id &&
                       other.name.trim().split(/\s+/)[0] === firstName
@@ -963,6 +1119,13 @@ const selectedEvents = events
                       accessibilityState={{checked: selected}}
                       accessibilityLabel={friend.name}
                       onPress={() => {
+                        if (friendQaActive) {
+                          setFriendQaSelectedIds(previous => previous.includes(friend.id)
+                            ? previous.filter(id => id !== friend.id)
+                            : [...previous, friend.id]);
+                          return;
+                        }
+                        friendSelectionTouched.current = true;
                         setSelectedFriendIds((previous) =>
                           previous.includes(friend.id)
                             ? previous.filter((id) => id !== friend.id)
@@ -971,31 +1134,33 @@ const selectedEvents = events
                               : previous
                         );
                       }}
-                      onLongPress={() => setProfileFriend(friend)}
+                      onLongPress={() => friendQaActive
+                        ? Alert.alert('Demo Friend', 'This is a local test friend. Tap the avatar to show or hide demo schedules.')
+                        : setProfileFriend(friend)}
                       accessibilityHint="Tap to show or hide the calendar; long press for friend management"
                       style={{
                         alignItems: 'center',
-                        width: 68,
+                        width: 42, // Reference avatars: 42px diameter, 18px horizontal gap.
                       }}
                     >
                       <View
                         style={{
-                          width: 43,
-                          height: 43,
-                          borderRadius: 22,
+                          width: 42,
+                          height: 42,
+                          borderRadius: 21,
                           borderWidth: selected ? 1 : 0,
-                          borderColor: avatarColor.border,
-                          backgroundColor: selected
-                            ? avatarColor.background
-                            : '#F1F1F2',
+                          borderColor: selected ? figmaAvatar.outline : 'transparent',
+                          // Selected Maya: #F4FAFC with blue hairline; Leo: #FFF8F5 with peach.
+                          // Unselected Priya: gray circle without any colored outline.
+                          backgroundColor: selected ? figmaAvatar.fill : '#F1F1F2',
                           alignItems: 'center',
                           justifyContent: 'center',
                         }}
                       >
                         <Text
                           style={{
-                            fontSize: 11,
-                            color: selected ? avatarColor.text : '#9999A2',
+                            fontSize: 10,
+                            color: selected ? friendColors.accent : '#A4A4AD',
                           }}
                         >
                           {initials}
@@ -1006,75 +1171,28 @@ const selectedEvents = events
                         numberOfLines={1}
                         style={{
                           marginTop: 7,
-                          fontSize: 10,
+                          fontSize: 9,
                           color: '#8F8F98',
                         }}
                       >
                         {displayName}
                       </Text>
-                      <View
-                        style={{
-                          borderWidth: 1,
-                          borderColor: '#E5E5E8',
-                          backgroundColor: selected ? '#F7F7F8' : '#FFFFFF',
-                          borderRadius: 5,
-                          marginTop: 8,
-                          paddingVertical: 4,
-                          paddingHorizontal: 5,
-                        }}
-                      >
-                        <Text style={{ color: selected ? '#777780' : '#A4A4AD', fontSize: 9 }}>
-                          {selected ? '✓ Viewing' : '+ View'}
-                        </Text>
-                      </View>
                     </Pressable>
                   );
                 })}
               </View>
             )}
 
-            {selectedPreviewIds.length > 0 && (
-              <Text style={{ color: '#87909B', fontSize: 11, marginBottom: 12, lineHeight: 17 }}>
-                Figma preview: {previewFriends.filter(person => selectedPreviewIds.includes(person.id)).map(person => person.name).join(', ')}. These example friends have no server schedule yet.
+            {friendQaActive && (
+              <Text style={styles.friendQaLiveBanner}>
+                DEMO SCHEDULE · {friendQaSelectedIds.length} of {friendQaCount} test friends showing
               </Text>
             )}
-            {demoFriendCount > 0 && selectedDate.getDate() === 20 &&
-              selectedDate.getMonth() === month && selectedDate.getFullYear() === year ? (
-              <View style={{ paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEEEEE' }}>
-                <Text style={{ color: '#57068C', fontSize: 11, fontWeight: '700', marginBottom: 8 }}>
-                  PREVIEW ONLY — {demoFriendCount} FRIEND SCHEDULES
-                </Text>
-                <Text style={{ color: '#9999A3', fontSize: 11, marginBottom: 16 }}>
-                  These are sample events for layout testing; nothing is saved.
-                </Text>
-                {demoFriendNames.slice(0, demoFriendCount).map((name, index) => (
-                  <View key={`mock-friend-${index}`} style={{
-                    paddingVertical: 12, paddingHorizontal: 13, marginBottom: 9,
-                    borderRadius: 9, backgroundColor: '#F7F7F8',
-                    borderLeftWidth: 3, borderLeftColor: ['#9BC9DE', '#CB927A', '#B1A2D3'][index % 3]
-                  }}>
-                    <Text style={{ color: '#9999A3', fontSize: 10, marginBottom: 4 }}>
-                      {`${9 + Math.floor(index / 2)}:${index % 2 ? '30' : '00'} AM`} · DEMO
-                    </Text>
-                    <Text style={{ color: '#1C1C1E', fontWeight: '700', fontSize: 14 }}>
-                      {`${name} — Study Session`}
-                    </Text>
-                    <Text style={{ color: '#858590', fontSize: 11, marginTop: 4 }}>
-                      Preview calendar event · Bobst Library
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            ) : overlayLoading ? (
-
+            {!friendQaActive && overlayLoading ? (
               <ActivityIndicator color="#57068C" />
-            ) : overlayError ? (
+            ) : !friendQaActive && overlayError ? (
               <Text style={styles.emptyMessage}>{overlayError}</Text>
-            ) : selectedFriendIds.length === 0 && selectedPreviewIds.length > 0 ? (
-              <Text style={styles.emptyMessage}>
-                No real schedules for preview-only friends.
-              </Text>
-            ) : selectedFriendIds.length === 0 ? (
+            ) : friendIdsForCalendar.length === 0 ? (
               <Text style={styles.emptyMessage}>
                 Select friends to view shared schedules.
               </Text>
@@ -1168,7 +1286,7 @@ const selectedEvents = events
                           <View
                             style={{
                               borderLeftWidth: 3,
-                              borderLeftColor: '#E8E8E8',
+                              borderLeftColor: userId === currentUserId ? '#D3D3D6' : getFriendAccent(friendsForCalendar, userId),
                               paddingLeft: 12,
                             }}
                           >
@@ -1217,7 +1335,7 @@ const selectedEvents = events
                                   width: 22,
                                   height: 22,
                                   borderRadius: 11,
-                                  backgroundColor: '#F1F1F2',
+                                  backgroundColor: userId === currentUserId ? '#F1F1F2' : getFriendColors(name).background,
                                   alignItems: 'center',
                                   justifyContent: 'center',
                                 }}
@@ -1225,7 +1343,7 @@ const selectedEvents = events
                                 <Text
                                   style={{
                                     fontSize: 8,
-                                    color: '#92929D',
+                                    color: userId === currentUserId ? '#92929D' : getFriendColors(name).accent,
                                   }}
                                 >
                                   {initials}
@@ -1256,31 +1374,35 @@ const selectedEvents = events
             {selectedPersonalEvents.length > 0 && (
               <>
                 <Text style={styles.eventCount}>MY EVENTS</Text>
-                {selectedPersonalEvents.map(event => (
-                  <Pressable
-                    key={event.id}
-                    style={[styles.eventCard, lastSavedEventId === event.id && styles.justAddedCard]}
-                    onPress={() => openPersonalEventActions(event)}
-                  >
-                    {lastSavedEventId === event.id && (
-                      <Text style={styles.justAddedLabel}>JUST ADDED</Text>
-                    )}
-                    <Text style={styles.eventCardTime}>
-                      {event.is_all_day
-                        ? 'All day'
-                        : new Date(event.start_at).toLocaleTimeString(
-                            'en-US',
-                            {hour: 'numeric', minute: '2-digit'}
-                          )}
-                    </Text>
-                    <Text style={styles.eventCardTitle}>
-                      {event.title}
-                    </Text>
-                    <Text style={styles.eventCardLocation}>
-                      {event.location || 'No location'}
-                    </Text>
-                  </Pressable>
-                ))}
+                {selectedPersonalEvents.map((event, index) => {
+                  const added = lastSavedEventId === event.id;
+                  const start = new Date(event.start_at);
+                  const end = new Date(event.end_at);
+                  const timeLabel = event.is_all_day ? 'All day' :
+                    `${start.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}–${end.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+                  return (
+                    <Pressable
+                      key={event.id}
+                      onPress={() => openPersonalEventActions(event)}
+                      style={[styles.eventCard, added && styles.justAddedCard]}
+                    >
+                      {added && <Text style={styles.justAddedLabel}>JUST ADDED</Text>}
+                      <Text style={styles.eventCardTime}>{timeLabel}</Text>
+                      <View style={styles.eventCardTitleRow}>
+                        <Text style={[styles.eventCardTitle, { flex: 1 }]}>{event.title}</Text>
+                        {added && <Feather name="chevron-right" size={17} color="#7C7C83" />}
+                      </View>
+                      <Text style={styles.eventCardLocation}>{event.location || 'No location specified'}</Text>
+                      {!added && (
+                        <View style={styles.eventAttribution}>
+                          <View style={styles.eventMiniAvatar}><Text style={styles.eventMiniInitials}>ME</Text></View>
+                          <Text style={styles.eventAttributionText}>My calendar</Text>
+                          <Text style={styles.eventAttributionText}>· Personal event</Text>
+                        </View>
+                      )}
+                    </Pressable>
+                  );
+                })}
               </>
             )}
 
@@ -1316,17 +1438,13 @@ const selectedEvents = events
         )}
       </View>
     </ScrollView>
-    <AddFriendsSheet
-      visible={showAddFriends}
-      previewProfileId={previewProfileId}
-      onClose={() => { setShowAddFriends(false); setPreviewProfileId(null); }}
-    />
     <FriendProfileSheet
       friend={profileFriend}
       calendarVisible={profileFriend !== null && selectedFriendIds.includes(profileFriend.id)}
       onClose={() => setProfileFriend(null)}
       onToggleCalendar={(visible) => {
         if (!profileFriend) return;
+        friendSelectionTouched.current = true;
         const friendId = profileFriend.id;
         setSelectedFriendIds(previous => visible
           ? (previous.includes(friendId) || previous.length >= 10 ? previous : [...previous, friendId])
@@ -1511,6 +1629,63 @@ addButtonText: {
   countRing: {position:'absolute',width:34,height:34,borderRadius:17,borderWidth:3,borderColor:'#FFFFFF',backgroundColor:'#1C1C1E',alignItems:'center',justifyContent:'center'},
   selectedCountRing: {borderColor:'#FFFFFF'},
   countRingText: {fontSize:10,fontWeight:'700',color:'#FFFFFF'},
+  // VABO_FRIEND_COUNT_FONT_V6: reference-size +N label; preserve centered layout.
+  friendCountCenteredText: { fontSize: 10, fontWeight: '500', textAlign: 'center', lineHeight: 14, minWidth: 30 },
+  // VABO_FRIEND_QA_PASTEL_V2: visually isolated developer-only QA styles.
+  friendQaLiveBanner: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5,
+    color: '#77717F', marginTop: 12, marginBottom: 12 },
+  friendQaSection: { marginBottom: 18 },
+  friendQaToggle: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7,
+    paddingVertical: 7, paddingHorizontal: 10, borderWidth: 1, borderColor: '#E7E7EA', borderRadius: 7 },
+  friendQaToggleText: { color: '#696974', fontSize: 11 },
+  friendQaPanel: { marginTop: 10, backgroundColor: '#FAFAFB', borderWidth: 1, borderColor: '#E5E5E9',
+    borderRadius: 10, paddingVertical: 13, paddingHorizontal: 12 },
+  friendQaTitle: { color: '#575160', fontSize: 11, fontWeight: '700', letterSpacing: 0.5, marginBottom: 7 },
+  friendQaHint: { color: '#686877', fontSize: 11, lineHeight: 17, marginBottom: 10 },
+  friendQaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12 },
+  friendQaChip: { minWidth: 37, paddingHorizontal: 10, paddingVertical: 8, borderWidth: 1,
+    borderColor: '#DADAE0', borderRadius: 7, alignItems: 'center' },
+  friendQaChipActive: { backgroundColor: '#1C1C1E', borderColor: '#1C1C1E' },
+  friendQaChipText: { fontSize: 12, color: '#34343B' },
+  friendQaChipTextActive: { color: '#FFFFFF', fontWeight: '700' },
+  friendQaMoveButton: { alignSelf: 'flex-start', borderWidth: 1, borderColor: '#DCDCE1',
+    borderRadius: 7, backgroundColor: '#FFFFFF', paddingVertical: 7, paddingHorizontal: 9, marginBottom: 12 },
+  friendQaMoveText: { fontSize: 11, color: '#393940' },
+  friendQaExamples: { gap: 7, marginBottom: 13 },
+  friendQaExampleRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  friendQaAvatar: { height: 27, width: 27, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  friendQaAvatarText: { fontSize: 9, fontWeight: '700' },
+  friendQaExampleText: { color: '#646470', fontSize: 11, flexShrink: 1 },
+  friendQaDisclaimer: { color: '#9999A5', fontSize: 10, lineHeight: 15 },
+  // VABO_FRIEND_DATE_GEOMETRY_V5: precise positions measured from the reference.
+  // The date numeral is centered around 40% of the circle's height.
+  // Only apply to Friends days with 1–3 dot markers; +N stays centered.
+  friendDateNumberPosition: {
+    position: 'absolute',
+    top: 8,
+    left: 0,
+    right: 0,
+    textAlign: 'center',
+    lineHeight: 18,
+    fontSize: 11.5,
+    fontWeight: '400',
+  },
+  // Dot center y=30.5/42 (72.6%); 4.75px center spacing matches Figma.
+  friendDotsRow: {
+    position: 'absolute',
+    bottom: 10,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1.75,
+  },
+  friendDot: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+  },
   eventDot: {
   width: 4,
   height: 4,
@@ -1531,13 +1706,43 @@ eventCount: {
   marginBottom: 12,
 },
 eventCard: {
-  paddingVertical: 18,
-  paddingHorizontal: 10,
+  paddingVertical: 15,
+  paddingHorizontal: 12,
   borderLeftWidth: 3,
   borderLeftColor: '#EAEAEA',
   borderBottomWidth: 1,
   borderBottomColor: '#EEEEEE',
-  marginBottom: 12,
+  marginBottom: 10,
+  minHeight: 78,
+},
+eventCardTitleRow: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 8,
+},
+eventAttribution: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 6,
+  marginTop: 10,
+},
+eventMiniAvatar: {
+  width: 19,
+  height: 19,
+  borderRadius: 10,
+  backgroundColor: '#F0F0F2',
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+eventMiniInitials: {
+  fontSize: 9,
+  fontWeight: '600',
+  color: '#8F8F98',
+},
+eventAttributionText: {
+  fontSize: 10,
+  color: '#A0A0A8',
 },
 eventCardTime: {
   fontSize: 12,

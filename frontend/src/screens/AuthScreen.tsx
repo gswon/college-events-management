@@ -1,3 +1,5 @@
+// VABO_FORGOT_PASSWORD_V2
+import { requestPasswordRecovery } from '../services/passwordRecoveryLauncher';
 import { useState } from 'react';
 import { authApi, type AuthSession } from '../services/authApi';
 import { saveSession } from '../services/authSession';
@@ -316,7 +318,7 @@ export default function AuthScreen({
           ) : (
             <Pressable
               style={styles.forgotRow}
-              onPress={() => unavailable('Password reset')}
+              onPress={() => requestPasswordRecovery()}
               accessibilityRole="button"
             >
               <Text style={styles.forgotText}>Forgot Password?</Text>

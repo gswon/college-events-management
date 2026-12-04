@@ -7,8 +7,8 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
-  RefreshControl,
   ScrollView,
+  RefreshControl,
   StatusBar,
   StyleSheet,
   Text,
@@ -17,9 +17,12 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CampusEvent } from './src/data/events';
+import { Linking } from 'react-native';
+import { fetchNyuOfficialEvents, OFFICIAL_CALENDAR } from './src/services/nyuOfficialEvents';
+import ChangePasswordScreen from './src/screens/ChangePasswordScreen';
 import { createApi } from './src/services/api';
 import CalendarScreen from './src/screens/CalendarScreen';
-import AuthScreen from './src/screens/AuthScreen';
+import AuthScreen from './src/screens/AuthRecoveryBoundary';
 import type { AuthSession } from './src/services/authApi';
 import { refreshSession, getSession, logoutSession } from './src/services/authSession';
 
@@ -35,6 +38,8 @@ type ApiEvent = CampusEvent & {
   status?: 'ACTIVE' | 'CANCELLED' | 'HIDDEN';
   category?: string | null;
   end_at?: string | null;
+  source?: 'nyu-calendar';
+  source_url?: string;
 };
 type Filter = 'All Events' | 'Career' | 'Social' | 'Academic' | 'Athletics' | 'Other';
 const filters: Filter[] = ['All Events', 'Career', 'Social', 'Academic', 'Athletics', 'Other'];
@@ -120,7 +125,9 @@ function EventCard({ event }: { event: ApiEvent }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${event.title}, ${category}`}
-      onPress={() => Alert.alert(event.title, `${eventTime(event)}\n${event.location_name || 'Location TBA'}`)}
+      onPress={() => event.source === 'nyu-calendar' && event.source_url
+        ? void Linking.openURL(event.source_url).catch(() => Alert.alert('Open NYU Calendar', OFFICIAL_CALENDAR))
+        : Alert.alert(event.title, `${eventTime(event)}\n${event.location_name || 'Location TBA'}`)}
       style={({ pressed }) => [styles.eventRow, pressed && { opacity: 0.6 }]}
     >
       <View style={styles.eventContent}>
@@ -134,7 +141,7 @@ function EventCard({ event }: { event: ApiEvent }) {
   );
 }
 
-type Screen = 'Home' | 'Calendar' | 'Profile' | 'Friends' | 'Settings';
+type Screen = 'Home' | 'Calendar' | 'Profile' | 'Friends' | 'Settings' | 'Password';
 
 function BottomNavigation({
   activeScreen,
@@ -154,7 +161,7 @@ function BottomNavigation({
   return (
     <View style={[styles.tabBar, { paddingBottom: Math.max(bottom, 10) }]}>
       {tabs.map(tab => {
-        const selected = tab.label === activeScreen || (tab.label === 'Profile' && (activeScreen === 'Friends' || activeScreen === 'Settings'));
+        const selected = tab.label === activeScreen || (tab.label === 'Profile' && (activeScreen === 'Friends' || activeScreen === 'Settings' || activeScreen === 'Password'));
 
         return (
           <Pressable
@@ -255,14 +262,19 @@ function MainApp({ session, onLogout }: { session: AuthSession; onLogout: () => 
 
       if (activeRequest.current !== controller) return;
 
-      const incoming = page.items as ApiEvent[];
+      // When local MySQL has no imported campus events, display NYU's public
+      // LiveWhale calendar feed instead. This does NOT insert into MySQL.
+      const incoming: ApiEvent[] = page.items.length === 0 && mode !== 'more'
+        ? await fetchNyuOfficialEvents(controller.signal)
+        : page.items as ApiEvent[];
+      if (activeRequest.current !== controller) return;
       setEvents(previous => {
         if (mode !== 'more') return incoming;
         const unique = new Map(previous.map(event => [event.id, event]));
         incoming.forEach(event => unique.set(event.id, event));
         return [...unique.values()];
       });
-      setNextCursor(page.next_cursor);
+      setNextCursor(incoming.some(item => item.source === 'nyu-calendar') ? null : page.next_cursor);
     } catch (err) {
       if (activeRequest.current !== controller) return;
       setError(controller.signal.aborted
@@ -313,6 +325,8 @@ function MainApp({ session, onLogout }: { session: AuthSession; onLogout: () => 
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       {activeScreen === 'Settings' ? (
   <AccountSettingsScreen onBack={() => setActiveScreen('Profile')} />
+) : activeScreen === 'Password' ? (
+  <ChangePasswordScreen onBack={() => setActiveScreen('Profile')} />
 ) : activeScreen === 'Friends' ? (
   <FriendsScreen onBack={() => setActiveScreen('Profile')} />
 ) : activeScreen === 'Calendar' ? (
@@ -322,6 +336,7 @@ function MainApp({ session, onLogout }: { session: AuthSession; onLogout: () => 
     sessionUser={session.user}
     onLogout={onLogout}
     onOpenAccountSettings={() => setActiveScreen('Settings')}
+    onOpenPassword={() => setActiveScreen('Password')}
     onOpenFriends={() => setActiveScreen('Friends')}
     friendCount={friendCount}
   />
@@ -329,7 +344,13 @@ function MainApp({ session, onLogout }: { session: AuthSession; onLogout: () => 
   <ScrollView
   style={styles.scroll}
   contentContainerStyle={styles.scrollContent}
-  refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void loadEvents('refresh')} />}
+  refreshControl={
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={() => void loadEvents('refresh')}
+      tintColor="#57068C"
+    />
+  }
 >
           <View style={styles.topHeader}>
             <View style={styles.greetingWrap}>
@@ -382,7 +403,7 @@ function MainApp({ session, onLogout }: { session: AuthSession; onLogout: () => 
             </View>
           )}
           {!loading && !error && grouped.length === 0 && (
-            <Text style={styles.emptyText}>No upcoming events found for {filter === 'All Events' ? 'the next 30 days' : filter.toLowerCase()}.</Text>
+            <Text style={styles.emptyText}>No upcoming events match this filter. Check NYU's full events calendar below.</Text>
           )}
 
           {!loading && !error && grouped.map(group => (
@@ -395,6 +416,10 @@ function MainApp({ session, onLogout }: { session: AuthSession; onLogout: () => 
             </View>
           ))}
 
+          <Pressable style={styles.officialLink} onPress={() => void Linking.openURL(OFFICIAL_CALENDAR)} accessibilityRole="link">
+            <Text style={styles.officialLinkText}>Browse all events on NYU Calendar</Text>
+            <Feather name="external-link" size={15} color="#686873" />
+          </Pressable>
           {nextCursor && !loading && !error && (
             <Pressable
               style={styles.loadMoreButton}
@@ -459,6 +484,8 @@ const styles = StyleSheet.create({
   emptyText: { paddingTop: 36, color: '#92929D', fontSize: 14, textAlign: 'center' },
   loadMoreButton: { alignItems: 'center', padding: 16, marginTop: 14 },
   loadMoreText: { color: '#57068C', fontSize: 14, fontWeight: '600' },
+  officialLink: { marginTop: 28, padding: 16, borderRadius: 9, borderWidth: 1, borderColor: '#E7E7EB', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10 },
+  officialLinkText: { fontSize: 12, fontWeight: '600', color: '#686873' },
 });
 
 

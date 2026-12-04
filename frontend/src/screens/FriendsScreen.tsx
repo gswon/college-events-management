@@ -13,6 +13,7 @@ import {
   TextInput,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { getFriendColors } from '../services/friendColors'; // VABO_FIGMA_FRIEND_PASTELS_V1
 import {
   calendarFriendsApi,
   type Friend,
@@ -269,8 +270,8 @@ export default function FriendsScreen({ onBack }: Props) {
       {searchError && <Text style={styles.emptyText}>{searchError}</Text>}
       {searchResults.map(person => (
         <View key={`search-${person.id}`} style={styles.personRow}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
+          <View style={[styles.avatar, { backgroundColor: getFriendColors(person.display_name).background }]}>
+                  <Text style={[styles.avatarText, { color: getFriendColors(person.display_name).accent }]}>
               {person.display_name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()}
             </Text>
           </View>
@@ -319,8 +320,8 @@ export default function FriendsScreen({ onBack }: Props) {
           ) : (
             requests.map((request) => (
               <View key={request.id} style={styles.personRow}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>
+                <View style={[styles.avatar, { backgroundColor: getFriendColors(request.from_user.display_name).background }]}>
+                  <Text style={[styles.avatarText, { color: getFriendColors(request.from_user.display_name).accent }]}>
                     {request.from_user.display_name
                       .split(' ')
                       .map((part) => part[0])
@@ -374,8 +375,8 @@ export default function FriendsScreen({ onBack }: Props) {
           ) : (
             outgoingRequests.map((request) => (
               <View key={request.id} style={styles.personRow}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>
+                <View style={[styles.avatar, { backgroundColor: getFriendColors(request.to_user.display_name).background }]}>
+                  <Text style={[styles.avatarText, { color: getFriendColors(request.to_user.display_name).accent }]}>
                     {request.to_user.display_name
                       .split(' ')
                       .map((part) => part[0])
@@ -423,8 +424,8 @@ export default function FriendsScreen({ onBack }: Props) {
                 style={styles.personRow}
                 onPress={() => setSelectedFriend(friend)}
               >
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>
+                <View style={[styles.avatar, { backgroundColor: getFriendColors(friend.user.display_name).background }]}>
+                  <Text style={[styles.avatarText, { color: getFriendColors(friend.user.display_name).accent }]}>
                     {friend.user.display_name
                       .split(' ')
                       .map((part) => part[0])

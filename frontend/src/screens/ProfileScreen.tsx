@@ -1,91 +1,117 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { loadLocalProfile, type LocalProfile } from '../services/localProfile';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { calendarFriendsApi } from '../services/calendarFriendsApi';
+import { profileApi } from '../services/profileApi';
+import { getAccountProgram } from '../services/accountProgram';
 import type { AuthUser } from '../services/authApi';
 
 type Props = {
   onOpenFriends: () => void;
   onOpenAccountSettings: () => void;
+  onOpenPassword: () => void;
   friendCount?: number;
   sessionUser: AuthUser;
   onLogout: () => Promise<void>;
 };
 
-/** Updated Figma Profile. Account data needs the team's authentication API. */
-export default function ProfileScreen({ onOpenFriends, onOpenAccountSettings, friendCount = 0, sessionUser, onLogout }: Props) {
-  const [localProfile, setLocalProfile] = useState<LocalProfile | null>(null);
+const initialsFor = (s: string) => s.trim().split(/\s+/).slice(0, 2).map(p => p.charAt(0)).join('').toUpperCase() || 'NYU';
+
+export default function ProfileScreen({ onOpenFriends, onOpenAccountSettings, onOpenPassword, friendCount = 0, sessionUser, onLogout }: Props) {
+  const [name, setName] = useState(sessionUser.display_name);
+  const [program, setProgram] = useState<string | null>(null);
+  const [courses, setCourses] = useState<number | null>(null);
+  const [events, setEvents] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
-    let mounted = true;
-    loadLocalProfile()
-      .then(profile => { if (mounted) setLocalProfile(profile); })
-      .catch(() => { if (mounted) setLocalProfile(null); });
-    return () => { mounted = false; };
-  }, []);
-  const displayName = sessionUser.display_name;
-  const initials = sessionUser.display_name
-    ? sessionUser.display_name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()
-    : 'NYU';
+    let live = true;
+    const now = new Date();
+    const rangeEnd = new Date(now.getTime() + 90 * 86400000);
+    Promise.allSettled([
+      profileApi.getMe(),
+      calendarFriendsApi.getMyCalendar(now.toISOString(), rangeEnd.toISOString()),
+      getAccountProgram(sessionUser.id),
+    ]).then(results => {
+      if (!live) return;
+      if (results[0].status === 'fulfilled') setName(results[0].value.display_name);
+      if (results[1].status === 'fulfilled') {
+        const items = results[1].value;
+        setCourses(new Set(items.filter(x => x.type === 'CLASS').map(x => x.id ?? `${x.title}-${x.start_at}`)).size);
+        setEvents(items.filter(x => x.type === 'PERSONAL' || x.type === 'EVENT').length);
+      }
+      if (results[2].status === 'fulfilled') setProgram(results[2].value);
+    }).finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [sessionUser.id]);
+
+  function unavailable(title: string, message: string) { Alert.alert(title, message); }
+  const rows = [
+    { title: 'Friends', subtitle: `${friendCount} added · Search and add friends`, icon: 'users' as const, action: onOpenFriends },
+    { title: 'Account Settings', subtitle: 'Name, NYU email and program', icon: 'settings' as const, action: onOpenAccountSettings },
+    { title: 'Reset Password', subtitle: 'Update your account password', icon: 'lock' as const, action: onOpenPassword },
+    { title: 'Notifications', subtitle: 'Push & email', icon: 'bell' as const, action: () => unavailable('Notifications', 'Notification preferences are not provided by the current Backend yet.') },
+  ];
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.eyebrow}>Your account</Text>
-      <Text style={styles.heading}>Profile</Text>
-      <Pressable style={styles.identity} onPress={onOpenAccountSettings} accessibilityRole="button" accessibilityLabel="Open Account Settings">
-        <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
-        <View style={styles.identityText}>
-          <Text style={styles.accountName}>{displayName}</Text>
-          <Text style={styles.accountEmail}>{sessionUser.email}</Text>
-          <View style={styles.studentTag}><Text style={styles.studentTagText}>{localProfile?.program || 'NYU Student'}</Text></View>
-        </View>
-      </Pressable>
-      <View style={styles.section}>
-        <Text style={styles.sectionLabel}>ACCOUNT</Text>
-        <View style={styles.settingRow}>
-          <Text style={styles.settingTitle}>Campus</Text>
-          <Text style={styles.settingValue}>Not configured</Text>
-        </View>
-        <Pressable style={styles.settingRow} onPress={onOpenFriends} accessibilityRole="button" accessibilityLabel="Calendar sharing and friends">
-          <Text style={styles.settingTitle}>Calendar sharing</Text>
-          <Text style={styles.settingValue}>{friendCount} friends</Text>
-        </Pressable>
-        <Pressable style={styles.settingRow} onPress={() => Alert.alert('Notifications', 'Notification preferences are not connected yet.')} accessibilityRole="button">
-          <Text style={styles.settingTitle}>Notifications</Text>
-          <Text style={styles.settingValue}>Not configured</Text>
-        </Pressable>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <View style={styles.identity}>
+        <View style={styles.avatar}><Text style={styles.avatarText}>{initialsFor(name)}</Text></View>
+        <Text style={styles.name}>{name}</Text>
+        <Text style={styles.school}>New York University</Text>
+        <Text style={styles.program}>{program || 'NYU Student'}</Text>
       </View>
-      <Pressable
-        style={styles.logoutButton}
-        accessibilityRole="button"
-        onPress={() => Alert.alert('Log Out', 'Log out of this account?', [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Log Out', style: 'destructive', onPress: () => { void onLogout(); } },
-        ])}
-      >
-        <Text style={styles.logoutText}>Log Out</Text>
+      <View style={styles.stats}>
+        <View style={styles.stat}><Text style={styles.statNumber}>{courses ?? (loading ? '···' : '—')}</Text><Text style={styles.statCaption}>Courses</Text></View>
+        <View style={styles.statDivider} />
+        <View style={styles.stat}><Text style={styles.statNumber}>{friendCount}</Text><Text style={styles.statCaption}>Shared</Text></View>
+        <View style={styles.statDivider} />
+        <View style={styles.stat}><Text style={styles.statNumber}>{events ?? (loading ? '···' : '—')}</Text><Text style={styles.statCaption}>Events</Text></View>
+      </View>
+      <Text style={styles.statsFootnote}>Courses and events in the next 90 days</Text>
+      <Pressable style={styles.importButton} onPress={() => unavailable('Import Class Schedule', 'The Backend does not yet have a class timetable import API. No schedule was imported.')}>
+        <Feather name="upload" size={17} color="#1C1C1E" />
+        <Text style={styles.importText}>Import Class Schedule</Text>
       </Pressable>
-      <Text style={styles.footer}>NYU Events · Prototype</Text>
+      <View style={styles.rows}>
+        {rows.map(row => <Pressable key={row.title} accessibilityRole="button" onPress={row.action} style={styles.row}>
+          <View style={styles.rowIcon}><Feather name={row.icon} size={17} color="#56565A" /></View>
+          <View style={styles.rowInfo}><Text style={styles.rowTitle}>{row.title}</Text><Text style={styles.rowSubtitle}>{row.subtitle}</Text></View>
+          <Feather name="chevron-right" size={21} color="#C8C8CA" />
+        </Pressable>)}
+      </View>
+      <Pressable style={styles.logout} accessibilityRole="button" onPress={() => Alert.alert('Log Out', 'Log out of this account?', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Log Out', style: 'destructive', onPress: () => { void onLogout(); } },
+      ])}><Text style={styles.logoutText}>Log Out</Text></Pressable>
+      {loading && <ActivityIndicator style={styles.activity} color="#1C1C1E" />}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#FFFFFF' },
-  content: { paddingHorizontal: 24, paddingTop: 30, paddingBottom: 60 },
-  eyebrow: { color: '#9398A1', fontSize: 12, marginBottom: 7 },
-  heading: { fontSize: 28, fontWeight: '700', color: '#1A1A1A', marginBottom: 30 },
-  identity: { borderTopWidth: 1, borderTopColor: '#F0F0F0', paddingVertical: 27, flexDirection: 'row', alignItems: 'center', gap: 16, borderBottomWidth: 1, borderBottomColor: '#E5E5E7' },
-  avatar: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#212123', alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
-  identityText: { flex: 1, gap: 5 },
-  accountName: { fontSize: 16, fontWeight: '700', color: '#191919' },
-  accountEmail: { fontSize: 11, lineHeight: 16, color: '#9C9FA7' },
-  studentTag: { alignSelf: 'flex-start', marginTop: 6, borderRadius: 4, borderWidth: 1, borderColor: '#E4E4E7', paddingVertical: 3, paddingHorizontal: 8 },
-  studentTagText: { fontSize: 10, color: '#888B93' },
-  section: { marginTop: 28 },
-  sectionLabel: { fontSize: 11, fontWeight: '600', letterSpacing: 1.3, color: '#969BA5', marginBottom: 14 },
-  settingRow: { borderTopWidth: 1, borderTopColor: '#E7E7E9', paddingVertical: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  settingTitle: { color: '#292929', fontSize: 13 },
-  settingValue: { color: '#979AA1', fontSize: 11 },
-  logoutButton: { marginTop: 26, height: 45, borderRadius: 8, borderWidth: 1, borderColor: '#E7E7E9', alignItems: 'center', justifyContent: 'center' },
-  logoutText: { color: '#A8464C', fontSize: 12, fontWeight: '600' },
-  footer: { textAlign: 'center', color: '#D0D0D3', marginTop: 17, fontSize: 10 },
+  screen: { flex: 1, backgroundColor: '#FFF' },
+  content: { paddingHorizontal: 20, paddingTop: 33, paddingBottom: 50 },
+  identity: { alignItems: 'center', paddingTop: 6, paddingBottom: 18 },
+  avatar: { width: 66, height: 66, borderRadius: 33, backgroundColor: '#171717', justifyContent: 'center', alignItems: 'center' },
+  avatarText: { fontSize: 16, fontWeight: '600', color: '#FFF' },
+  name: { fontSize: 20, color: '#171717', fontWeight: '700', marginTop: 15 },
+  school: { fontSize: 13, color: '#7E8593', marginTop: 7 },
+  program: { fontSize: 11, color: '#A7ADB9', marginTop: 5 },
+  stats: { marginTop: 0, borderTopWidth: 1, borderTopColor: '#F0F0F1', paddingTop: 18, flexDirection: 'row', justifyContent: 'space-evenly', alignItems: 'center' },
+  stat: { flex: 1, alignItems: 'center', gap: 6 },
+  statNumber: { fontWeight: '700', fontSize: 16, color: '#171717' },
+  statCaption: { color: '#9EA5B2', fontSize: 11 },
+  statDivider: { height: 35, width: 1, backgroundColor: '#F2F2F3' },
+  statsFootnote: { fontSize: 10, textAlign: 'center', color: '#BABDC5', marginTop: 10 },
+  importButton: { height: 47, borderWidth: 1, borderRadius: 15, borderColor: '#E6E6E9', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 10, marginTop: 19, marginBottom: 26 },
+  importText: { color: '#262629', fontSize: 13, fontWeight: '600' },
+  rows: { marginTop: 0 },
+  row: { minHeight: 68, borderBottomColor: '#F3F3F4', borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 13 },
+  rowIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#F4F4F5', alignItems: 'center', justifyContent: 'center' },
+  rowInfo: { flex: 1, gap: 5 },
+  rowTitle: { fontSize: 14, color: '#242426', fontWeight: '500' },
+  rowSubtitle: { color: '#A1A8B3', fontSize: 11 },
+  logout: { borderWidth: 1, borderColor: '#E7E7EA', borderRadius: 12, paddingVertical: 14, marginTop: 29, alignItems: 'center' },
+  logoutText: { color: '#A8464C', fontSize: 13, fontWeight: '600' },
+  activity: { marginTop: 14 },
 });

@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { getFriendColors } from '../services/friendColors'; // VABO_FIGMA_FRIEND_PASTELS_V1
 import { calendarFriendsApi } from '../services/calendarFriendsApi';
 
 type Props = {
@@ -67,7 +68,7 @@ export default function FriendProfileSheet({
           <Pressable style={styles.closeButton} onPress={onClose} accessibilityLabel="Close friend profile">
             <Feather name="x" size={19} color="#909097" />
           </Pressable>
-          <View style={styles.avatar}><Text style={styles.avatarText}>{friend ? initials(friend.name) : ''}</Text></View>
+          <View style={[styles.avatar, { backgroundColor: getFriendColors(friend?.name ?? '').background }]}><Text style={[styles.avatarText, { color: getFriendColors(friend?.name ?? '').accent }]}>{friend ? initials(friend.name) : ''}</Text></View>
           <Text style={styles.name}>{friend?.name ?? ''}</Text>
           {/* The current friends API has no email field; do not fabricate one. */}
           <View style={styles.friendStatus}><View style={styles.statusDot} /><Text style={styles.statusText}>Friends</Text></View>
