@@ -1,7 +1,7 @@
 """테스트 공통 설정: 실제 사이트 대신 tests/fixtures 의 파일을 돌려주는 가짜 http.get.
 
 fixtures 는 2026-10-06~07 에 실제 사이트에서 받은 응답을 줄여 만든 것이다
-(technyu.ics 는 2026-11-04 Luma 피드에서 5건만 남긴 것. princeton_*.ics/xml 은 2026-11-14 실제 피드에서 몇 건만 남긴 것. wasserman_ubs.ics 와 academic.html 은 실제 내용을 바탕으로 같은 형식으로 재구성).
+(technyu.ics 는 2026-11-04 Luma 피드에서 5건만 남긴 것. princeton_*.ics/xml 은 2026-11-14, newschool_events.ics/xml 은 2026-11-25 실제 피드에서 몇 건만 남긴 것. wasserman_ubs.ics 와 academic.html 은 실제 내용을 바탕으로 같은 형식으로 재구성).
 """
 import json
 from datetime import date
@@ -41,6 +41,8 @@ class FakeWeb:
             "princeton.edu/feed/events.ics": (FIXTURES / "princeton_events.ics").read_bytes(),
             "princeton.edu/feed/events": (FIXTURES / "princeton_events.xml").read_bytes(),
             "goprincetontigers.com/calendar.ashx": (FIXTURES / "princeton_athletics.ics").read_bytes(),
+            "newschool.campuslabs.com/engage/events.ics": (FIXTURES / "newschool_events.ics").read_bytes(),
+            "newschool.campuslabs.com/engage/events.rss": (FIXTURES / "newschool_events.xml").read_bytes(),
         }
         self.requested: list[str] = []
 

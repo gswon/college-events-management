@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ingest import config
-from ingest.migrate import _COLLEGE_COLUMNS, statements
+from ingest.migrate import _UNIVERSITY_COLUMN, NYU_HASH, statements
 from ingest.models import CATEGORIES, COLLEGES
 from ingest.sources import SOURCES
 from ingest.store import _EVENT_COLUMNS
@@ -142,9 +142,9 @@ def test_category_seed_matches_spec_and_code():
 
 
 def test_store_writes_only_existing_columns():
-    # college_id 는 NYUEventSchema.sql 이 아니라 migrate._COLLEGE_COLUMNS 가 추가하는 컬럼
-    assert set(_EVENT_COLUMNS) - {"college_id"} <= set(_columns(APP["events"]))
-    assert "college_id" in _COLLEGE_COLUMNS["events"] and "college_id" in _COLLEGE_COLUMNS["organizations"]
+    # university_hash_id 는 NYUEventSchema.sql 이 아니라 migrate._UNIVERSITY_COLUMN 이 추가하는 컬럼
+    assert set(_EVENT_COLUMNS) - {"university_hash_id"} <= set(_columns(APP["events"]))
+    assert "university_hash_id" in _UNIVERSITY_COLUMN
     required = ({c for c, (_, nn) in SPEC_EVENT_COLUMNS.items() if nn} | {"external_id"}) - {"id", "created_at", "updated_at"}
     assert required <= set(_EVENT_COLUMNS)
 
@@ -152,17 +152,20 @@ def test_store_writes_only_existing_columns():
 def test_source_codes():
     codes = {m.SOURCE for m in SOURCES.values()}
     assert codes == {"NYU_EVENTS", "WASSERMAN", "ATHLETICS", "ACADEMIC", "TECH_NYU",
-                     "PRINCETON_EVENTS", "PRINCETON_ATHLETICS"}
+                     "PRINCETON_EVENTS", "PRINCETON_ATHLETICS", "NEWSCHOOL_EVENTS"}
     assert {m.COLLEGE for m in SOURCES.values()} <= COLLEGES
     assert all(len(c) <= 50 and c.isupper() for c in codes)
 
 
-def test_college_seed_matches_code():
-    sql = (ROOT / "schema_colleges.sql").read_text(encoding="utf-8")
-    seeded = set(re.findall(r"\(\d+, '([A-Z_]+)'", sql))
-    assert seeded == COLLEGES
-    assert re.search(r"\(1, 'NYU'", sql)          # events.college_id 기본값 1 = NYU
-    assert all(s.strip() for s in statements(ROOT / "schema_colleges.sql"))
+def test_university_seed_matches_code():
+    import hashlib
+    sql = (ROOT / "schema_universities.sql").read_text(encoding="utf-8")
+    rows = re.findall(r"\('([A-Z_]+)',\s*'([0-9a-f]{16})',\s*'[^']*',\s*'[^']*',\s*'([a-z.]+)'", sql)
+    assert {code for code, _, _ in rows} == COLLEGES
+    # hash_id = sha256(domain)[:16] (Railway 의 universities 와 같은 규칙), NYU 는 컬럼 기본값
+    assert all(h == hashlib.sha256(d.encode()).hexdigest()[:16] for _, h, d in rows)
+    assert dict((c, h) for c, h, _ in rows)["NYU"] == NYU_HASH
+    assert all(s.strip() for s in statements(ROOT / "schema_universities.sql"))
 
 
 def test_config_reads_railway_url(monkeypatch):

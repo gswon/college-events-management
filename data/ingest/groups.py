@@ -111,7 +111,8 @@ def assign_groups(source: str, event: Event) -> list[str]:
         if "home" in event.tags:
             add("home-game")
 
-    if source == "TECH_NYU" or (source == "NYU_EVENTS" and "engage.nyu.edu" in (event.source_url or "")):
+    if source in ("TECH_NYU", "NEWSCHOOL_EVENTS") or (
+            source == "NYU_EVENTS" and "engage.nyu.edu" in (event.source_url or "")):
         add("club-event")
     if _MEETING.search(title):
         add("club-meeting")

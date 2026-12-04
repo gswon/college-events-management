@@ -35,7 +35,7 @@ log = logging.getLogger("ingest")
 def to_events(module, item) -> list:
     """normalize() 결과를 Event 목록으로. 원본 하나에 이벤트가 여러 개면 두 번째부터
     external_id 에 '#2', '#3' 을 붙인다. 빈 목록 = 이벤트가 아닌 원본.
-    college 는 소스 모듈의 COLLEGE (NYU / PRINCETON) 로 채운다."""
+    college 는 소스 모듈의 COLLEGE (NYU / PRINCETON / NEWSCHOOL) 로 채운다."""
     result = module.normalize(item.payload)
     events = result if isinstance(result, list) else [result]
     for n, event in enumerate(events, start=1):

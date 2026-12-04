@@ -1,0 +1,248 @@
+BEGIN:VCALENDAR
+PRODID:-//github.com/rianjs/ical.net//NONSGML ical.net 4.0//EN
+VERSION:2.0
+BEGIN:VEVENT
+CATEGORIES:Social
+DESCRIPTION: \nThis year is the 100th Macy’s Thanksgiving Day Parade!\nOn 
+ Thanksgiving morning\, Thursday November 26\, the Parade will march down 
+ a 2.5-mile route and arrive at Macy’s iconic Herald Square flagship store
+  from 8:30AM to noon. The parade is free to watch. Public viewing will be
+  available along designated portions of the route.\n\nHosted by: Narwhal 
+ New York\n\nAdditional Information can be found at: https://narwhalnation
+ .newschool.edu/event/12953543
+DTEND:20261126T170000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261126T133000Z
+GEO:40.750480;-73.988290
+LOCATION:Macy's
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:The 100th Macy's Thanksgiving Day Parade
+UID:https://narwhalnation.newschool.edu/event/12953543
+URL:https://narwhalnation.newschool.edu/event/12953543
+X-HOSTS:Narwhal New York
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Athletics
+CATEGORIES:Fitness\, Athletics\, and Recreation
+DESCRIPTION:In these classes Luli is going to introduce you to Flamenco th
+ rough dance\, understanding of rhythms and lyrics\, making it easy and fu
+ n to get to know this rare but very special genre. Flamenco is becoming m
+ ainstream and it is a very rich genre that includes not only dancing\, or
+  singing\, but a way of understanding art\, people\, and life. For this c
+ lass\, it would be nice if you could get Flamenco shoes (or any type of s
+ hort heels) but it is not necessary since we will be working a lot with t
+ he arms and the rhythms for now. \n \n\n\n\n\n\nClasses will be held in T
+ he Narwhal Fitness Room (UL205). Here is a VIDEO showing you how to find 
+ the Narwhal Fitness Room!\n \nFor more information regarding your Instruc
+ tor and the Dance Collective\, visit Dance Collective.\nThis class is spo
+ nsored by the Dance Collective and Recreation and Commuter Engagement. Ch
+ eck out the Fitness Room Hub for more info about fitness at The New Schoo
+ l!\n\n\n \n \n\n\n \n \n\nHosted by: Recreation and Commuter Engagement\,
+  The Dance Collective \n\nAdditional Information can be found at: https:/
+ /narwhalnation.newschool.edu/event/12509333
+DTEND:20261201T000000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261130T230000Z
+LOCATION:Narwhal Fitness Room (UL205)
+SEQUENCE:0
+STATUS:CANCELLED
+SUMMARY:Flamenco with Luli
+UID:https://narwhalnation.newschool.edu/event/12509333
+URL:https://narwhalnation.newschool.edu/event/12509333
+X-HOSTS:The Dance Collective
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Social
+CATEGORIES:Health and Wellness
+DESCRIPTION:New School students can sign up for a free flu vaccine at Stud
+ ent Health Services\, 80 Fifth Avenue\, 3rd floor. \nThe flu vaccine date
+ s and times are:\nWednesday\, 10/7: 2:30-4:30 pmFriday\, 10/23:1-4 pm Mon
+ day\,  11/2: 2-4:30 pmThursday\, 11/19: 2-4:30 pmTuesday\, 12/8: 4-6pm\n 
+ \nHow to make an appointment? \nScheduling is easy—just use the SHS Porta
+ l or call us at 212.229.1671\, option 2. Portal link: https://shsportal.n
+ ewschool.edu/ \n \nWhy is getting vaccinated important?\nGetting vaccinat
+ ed does more than just protect your own health and GPA. It also shields r
+ oommates\, friends\, professors\, and campus staff who might be at a high
+ er risk for severe complications. By building community immunity\, we kee
+ p our campus vibrant\, active\, and open.<!--TgQPHd|||[]-->\n\n<!--TgQPHd
+ |||[]-->\n\nProtect your health\, your grades\, and your community. Sched
+ ule your shots at SHS or a local pharmacy<!--TgQPHd|||[]--> today.\n\n\n\
+ nHosted by: Student Health Services\n\nAdditional Information can be foun
+ d at: https://narwhalnation.newschool.edu/event/12844248
+DTEND:20261208T230000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261208T210000Z
+LOCATION:Student Health Services
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Flu Vaccine Clinic
+UID:https://narwhalnation.newschool.edu/event/12844248
+URL:https://narwhalnation.newschool.edu/event/12844248
+X-HOSTS:Student Health Services
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Athletics
+DESCRIPTION: \nJoin The New School for an exciting NHL matchup as the New 
+ York Rangers take on the San Jose Sharks at Madison Square Garden!\nTicke
+ ts to this event will be raffle prizes for students who complete the Comm
+ uter Engagement Survey - fill out the survey today for your chance to win
+ !\n\nHosted by: Office of Student Engagement (OSE)\, Recreation and Commu
+ ter Engagement\n\nAdditional Information can be found at: https://narwhal
+ nation.newschool.edu/event/12969521
+DTEND:20261204T000000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261203T170000Z
+GEO:40.750560;-73.993470
+LOCATION:Madison Square Garden
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:New York Rangers v. San Jose Sharks
+UID:https://narwhalnation.newschool.edu/event/12969521
+URL:https://narwhalnation.newschool.edu/event/12969521
+X-HOSTS:Recreation and Commuter Engagement
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Spirituality
+DESCRIPTION:A weekly meeting where TNS students have time to spend time to
+ gether and read through the Bible! All are welcomed. \n\nHosted by: CRU a
+ t The New School\n\nAdditional Information can be found at: https://narwh
+ alnation.newschool.edu/event/12736546
+DTEND:20261203T220000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261203T210000Z
+LOCATION:U 303 - University Center
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:CRU Bible Study
+UID:https://narwhalnation.newschool.edu/event/12736546
+URL:https://narwhalnation.newschool.edu/event/12736546
+X-HOSTS:CRU at The New School
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Arts
+CATEGORIES:Community Building
+DESCRIPTION:The New Film Club welcomes all New School students at the Kell
+ en Auditorium\nFilm Discussions every 3rd Friday of the month!\n \n\nHost
+ ed by: The New Film Club\n\nAdditional Information can be found at: https
+ ://narwhalnation.newschool.edu/event/12736679
+DTEND:20261218T233000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261218T213000Z
+GEO:40.735460;-73.997110
+LOCATION:A 404
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Film Screening
+UID:https://narwhalnation.newschool.edu/event/12736679
+URL:https://narwhalnation.newschool.edu/event/12736679
+X-HOSTS:The New Film Club
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Social
+DESCRIPTION:Welcome to our first game book club! Our sessions will come in
+  bi-weekly (other than the exception of this first meeting since it will 
+ be finals and winter break)In these sessions we will assign a game for yo
+ u guys to play and then come back in our next meeting to discuss our thou
+ ght on the game\, just like a book club! If you ever wanted to play and d
+ eep dive with others about games you've played together\, now is your cha
+ nce!\nWe will assign two or more games to play between meetings. (FYI: We
+  will always assign at least one free game to play!)Our first meeting wil
+ l be online! And depending on how it goes and what others think\, it migh
+ t go in person later on.\n\nHosted by: Games Club\n\nOnline Location: htt
+ ps://discord.gg/8DtChBtH7q\n\nAdditional Information can be found at: htt
+ ps://narwhalnation.newschool.edu/event/13000044
+DTEND:20261206T180000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261206T170000Z
+LOCATION:Online
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Game Book Club!
+UID:https://narwhalnation.newschool.edu/event/13000044
+URL:https://narwhalnation.newschool.edu/event/13000044
+X-HOSTS:Games Club
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:GroupBusiness
+CATEGORIES:Community Building
+DESCRIPTION:BNC presents the preparation for the following weeks' BBA Futu
+ reWorks: Design in Progress!\nWith amazing professors and alumni\, BNC is
+  hosting a portfolio review with live feedback before the BBA FutureWorks
+  event! \nMore details will be published very soon:)\n\nHosted by: BBA - 
+ Strategic Design and Management\, The Business Network Club\n\nAdditional
+  Information can be found at: https://narwhalnation.newschool.edu/event/1
+ 2978159
+DTEND:20261205T010000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261204T220000Z
+GEO:40.735240;-73.997490
+LOCATION:B 500
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:BNC x BBA FutureWorks PREP
+UID:https://narwhalnation.newschool.edu/event/12978159
+URL:https://narwhalnation.newschool.edu/event/12978159
+X-HOSTS:The Business Network Club
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Social
+CATEGORIES:Fitness\, Athletics\, and Recreation
+DESCRIPTION:All skill levels are welcome! Come play\, practice\, and conne
+ ct with fellow chess enthusiasts!\n\nHosted by: Narwhal Chess Club\, Recr
+ eation and Commuter Engagement\n\nAdditional Information can be found at:
+  https://narwhalnation.newschool.edu/event/12870259
+DTEND:20261130T220000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261130T200000Z
+LOCATION:Wolff Conference Room
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Chess Club Meeting
+UID:https://narwhalnation.newschool.edu/event/12870259
+URL:https://narwhalnation.newschool.edu/event/12870259
+X-HOSTS:Recreation and Commuter Engagement
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Arts
+CATEGORIES:Community Building
+DESCRIPTION:Join your fellow animators in person for demos\, lectures\, gr
+ oup projects and games\, and guest speakers. ASG meetings are a great tim
+ e to find your fellow animators and workshop your skills.\n\nHosted by: A
+ nimation Student Group\n\nAdditional Information can be found at: https:/
+ /narwhalnation.newschool.edu/event/12771799
+DTEND:20261204T220000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261204T200000Z
+LOCATION:U 304\, 63 Fifth Ave\, New York\, NY
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Animation Student Group Meeting
+UID:https://narwhalnation.newschool.edu/event/12771799
+URL:https://narwhalnation.newschool.edu/event/12771799
+X-HOSTS:Animation Student Group
+END:VEVENT
+BEGIN:VEVENT
+CATEGORIES:Social
+CATEGORIES:Community Building
+DESCRIPTION:Come gather with us anytime from 3-8 PM EST in room 1204B at t
+ he 6 E 16th Street building! We have many consoles to choose from\, with 
+ countless games to play\, as well as many board games and card games to p
+ lay with as well! We will also have our weekly pizza available for partic
+ ipants of the meeting.Come join the community and engage in some fun play
+  for a while. See you there! \n\nHosted by: Games Club\n\nAdditional Info
+ rmation can be found at: https://narwhalnation.newschool.edu/event/127717
+ 80
+DTEND:20261128T010000Z
+DTSTAMP:20261126T023843Z
+DTSTART:20261127T200000Z
+GEO:40.736990;-73.992250
+LOCATION:NSSR Building\, DT Floor
+SEQUENCE:0
+STATUS:CANCELLED
+SUMMARY:Games Club Weekly Meeting
+UID:https://narwhalnation.newschool.edu/event/12771780
+URL:https://narwhalnation.newschool.edu/event/12771780
+X-HOSTS:Games Club
+END:VEVENT
+END:VCALENDAR
