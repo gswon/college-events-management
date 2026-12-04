@@ -14,7 +14,7 @@ import pymysql
 import pytest
 
 from ingest import config
-from ingest.migrate import apply
+from ingest.migrate import NYU_HASH, apply
 from ingest.models import Organization
 from ingest import run
 from ingest.run import run_source
@@ -68,10 +68,10 @@ def ev(conn, external_id, *cols):
 
 def test_schema_applies_cleanly_and_is_idempotent(conn):
     tables = {t for (t,) in q(conn, "SHOW TABLES")}
-    assert len(tables) == 15                    # 앱 12 + colleges + raw_events + ingest_runs
+    assert len(tables) == 15                    # 앱 12 + universities + raw_events + ingest_runs
     apply(conn, "all")
     assert q(conn, "SELECT COUNT(*) FROM event_categories")[0][0] == 7
-    assert q(conn, "SELECT id, code FROM colleges ORDER BY id") == ((1, "NYU"), (2, "PRINCETON"), (3, "NEWSCHOOL"))
+    assert q(conn, "SELECT code FROM universities ORDER BY id") == (("NYU",), ("PRINCETON",), ("NEWSCHOOL",))
     assert q(conn, "SELECT @@session.time_zone")[0][0] == "+00:00"
 
 
@@ -82,32 +82,42 @@ def test_manual_events_without_external_id(conn):
                 "VALUES ('MANUAL', %s, 7, '2026-11-01 15:00:00', '2026-11-01 16:00:00')", title)
     conn.commit()
     assert q(conn, "SELECT COUNT(*) FROM events WHERE source = 'MANUAL' AND external_id IS NULL")[0][0] == 2
-    # college_id 를 모르는 INSERT(백엔드)는 기본값 1 = NYU
-    assert q(conn, "SELECT DISTINCT college_id FROM events WHERE source = 'MANUAL'") == ((1,),)
+    # university_hash_id 를 모르는 INSERT(백엔드)는 기본값 = NYU
+    assert q(conn, "SELECT DISTINCT university_hash_id FROM events WHERE source = 'MANUAL'") == ((NYU_HASH,),)
     with pytest.raises(pymysql.err.OperationalError):
         q(conn, "INSERT INTO events (source, external_id, title, category_id, start_at, end_at) "
                 "VALUES ('MANUAL', 'x', 'bad', 7, '2026-11-01 16:00:00', '2026-11-01 15:00:00')")
 
 
-def test_college_columns_added_to_existing_database(conn):
-    """college_id 가 없던 기존 DB(지금 Railway)에 적용: 기존 행은 NYU, 두 번 적용해도 그대로."""
+def test_university_column_added_to_existing_database(conn):
+    """university_hash_id 가 없던 기존 DB 에 적용: 기존 행은 NYU, 두 번 적용해도 그대로."""
     with conn.cursor() as cur:
-        cur.execute("ALTER TABLE events DROP FOREIGN KEY fk_events_college, DROP KEY idx_events_college_start, "
-                    "DROP COLUMN college_id")
-        cur.execute("ALTER TABLE organizations DROP FOREIGN KEY fk_organizations_college, DROP COLUMN college_id")
-        cur.execute("DROP TABLE colleges")
+        cur.execute("ALTER TABLE events DROP FOREIGN KEY fk_events_university, DROP KEY idx_events_university_start, "
+                    "DROP COLUMN university_hash_id")
+        cur.execute("DROP TABLE universities")
         cur.execute("INSERT INTO events (source, external_id, title, category_id, start_at, end_at) "
                     "VALUES ('NYU_EVENTS', 'old-1', 'Old', 7, '2026-11-01 15:00:00', '2026-11-01 16:00:00')")
     conn.commit()
 
     apply(conn, "ingest")                       # 백엔드가 앱 테이블을 만든 경우에도 적용된다
     apply(conn, "all")
-    assert ev(conn, "old-1", "college_id")[0] == 1
-    cols = q(conn, "SELECT TABLE_NAME FROM information_schema.COLUMNS "
-                   "WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'college_id' ORDER BY TABLE_NAME")
-    assert cols == (("events",), ("organizations",))
-    with pytest.raises(pymysql.err.IntegrityError):   # 없는 학교 id 는 FK 가 막는다
-        q(conn, "UPDATE events SET college_id = 99 WHERE external_id = 'old-1'")
+    assert ev(conn, "old-1", "university_hash_id")[0] == NYU_HASH
+    with pytest.raises(pymysql.err.IntegrityError):   # 없는 학교는 FK 가 막는다
+        q(conn, "UPDATE events SET university_hash_id = 'ffffffffffffffff' WHERE external_id = 'old-1'")
+
+
+def test_existing_universities_rows_are_kept(conn):
+    """Railway 처럼 다른 팀원이 넣은 학교(COLUMBIA 등)와 이미 있는 NYU 행은 그대로 두고, 없는 학교만 넣는다."""
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM universities WHERE code IN ('PRINCETON', 'NEWSCHOOL')")
+        cur.execute("UPDATE universities SET name = 'NYU (edited)' WHERE code = 'NYU'")
+        cur.execute("INSERT INTO universities (code, hash_id, name, short_name, domain) "
+                    "VALUES ('COLUMBIA', 'e8cabb7694115cdf', 'Columbia University', 'Columbia', 'columbia.edu')")
+    conn.commit()
+    apply(conn, "all")
+    rows = dict(q(conn, "SELECT code, name FROM universities"))
+    assert rows["NYU"] == "NYU (edited)" and "COLUMBIA" in rows
+    assert {"PRINCETON", "NEWSCHOOL"} <= set(rows)
 
 
 def test_princeton_and_newschool_sources_into_mysql(web, conn):
@@ -116,12 +126,13 @@ def test_princeton_and_newschool_sources_into_mysql(web, conn):
     run_source(conn, "princeton_athletics")
     run_source(conn, "newschool_events")
 
-    by_college = dict(q(conn, "SELECT c.code, COUNT(*) FROM events e JOIN colleges c ON c.id = e.college_id "
-                              "GROUP BY c.code"))
-    assert by_college == {"NYU": 8, "PRINCETON": 9 + 4, "NEWSCHOOL": 11}
-    assert ev(conn, "12509333", "status", "college_id") == ("CANCELLED", 3)
-    assert dict(q(conn, "SELECT source, college_id FROM events WHERE source LIKE 'PRINCETON%%' "
-                        "GROUP BY source, college_id")) == {"PRINCETON_EVENTS": 2, "PRINCETON_ATHLETICS": 2}
+    by_school = dict(q(conn, "SELECT u.code, COUNT(*) FROM events e "
+                             "JOIN universities u ON u.hash_id = e.university_hash_id GROUP BY u.code"))
+    assert by_school == {"NYU": 8, "PRINCETON": 9 + 4, "NEWSCHOOL": 11}
+    assert ev(conn, "12509333", "status", "university_hash_id") == ("CANCELLED", "054be1389ad5479c")
+    assert dict(q(conn, "SELECT source, university_hash_id FROM events WHERE source LIKE 'PRINCETON%%' "
+                        "GROUP BY source, university_hash_id")) == {"PRINCETON_EVENTS": "862af62270c221ef",
+                                                                     "PRINCETON_ATHLETICS": "862af62270c221ef"}
 
     cats = dict(q(conn, "SELECT e.external_id, c.code FROM events e JOIN event_categories c ON c.id = e.category_id "
                         "WHERE e.source = 'PRINCETON_EVENTS'"))
@@ -129,11 +140,8 @@ def test_princeton_and_newschool_sources_into_mysql(web, conn):
     row = ev(conn, "331606-0", "start_at", "end_at", "is_all_day")   # 11/26~27 종일
     assert (str(row[0]), str(row[1]), row[2]) == ("2026-11-26 05:00:00", "2026-11-28 05:00:00", 1)
 
-    # 단체도 학교별. NYU 쪽 단체는 college_id 1 그대로
-    orgs = {slug: college for slug, college in q(conn, "SELECT slug, college_id FROM organizations")}
-    assert orgs["princeton-athletics"] == 2 and orgs["princeton-lewis-center-arts"] == 2
-    assert orgs["newschool-narwhal-new-york"] == 3
-    assert {c for s, c in orgs.items() if not s.startswith(("princeton-", "newschool-"))} == {1}
+    orgs = {slug for (slug,) in q(conn, "SELECT slug FROM organizations")}
+    assert {"princeton-athletics", "princeton-lewis-center-arts", "newschool-narwhal-new-york"} <= orgs
 
 
 def test_all_sources_into_mysql(web, conn):

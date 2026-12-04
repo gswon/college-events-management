@@ -4,8 +4,8 @@
 > Run every command below from inside `data/`.
 
 Collects events from five NYU sources, two Princeton sources and one New School source and loads them into the MySQL `events` table
-(plus `organizations`). The database schema is the backend's shared `NYUEventSchema.sql`, plus a `colleges`
-table and a `college_id` column added by the data team (see "Colleges" below).
+(plus `organizations`). The database schema is the backend's shared `NYUEventSchema.sql`, plus the
+`universities` table and the `events.university_hash_id` column that already exist on Railway (see "Universities" below).
 
 | `--source` | `events.source` | College | Where it comes from | Format | `external_id` |
 |---|---|---|---|---|---|
@@ -24,7 +24,7 @@ table and a `college_id` column added by the data team (see "Colleges" below).
 |---|---|
 | `NYUEventSchema.sql` | App schema (12 tables + 7 categories). **Verbatim copy of `backend/NYUEventSchema.sql` — do not edit here.** |
 | `schema_ingest.sql` | Ingest-only tables: `raw_events`, `ingest_runs` |
-| `schema_colleges.sql` | `colleges` table (NYU = 1, PRINCETON = 2, NEWSCHOOL = 3) |
+| `schema_universities.sql` | `universities` table (same structure as on Railway) + NYU / PRINCETON / NEWSCHOOL rows |
 | `ingest/` | The collector (`python -m ingest.run`) |
 | `ingest/migrate.py` | Applies the schema files (see "Schema" below) |
 | `Dockerfile`, `railway.json` | Railway cron deployment |
@@ -46,11 +46,11 @@ finally            refresh last_synced_at for events still in the feed,
 | Column | Rule |
 |---|---|
 | `source`, `external_id` | See the table above. Together they are the upsert key |
-| `college_id` | The source module's `COLLEGE` (`NYU` / `PRINCETON` / `NEWSCHOOL`) → `colleges.id` |
+| `university_hash_id` | The source module's `COLLEGE` (`NYU` / `PRINCETON` / `NEWSCHOOL`) → `universities.code` → `hash_id` |
 | `source_url` | Original event page (NULL if longer than 500 chars) |
 | `title`, `description` | HTML tags/entities removed. Prefixes like `CANCELED:` are stripped and reflected in `status` |
 | `category_id` | Category code → `event_categories.id` (rules below) |
-| `organization_id` | Wasserman → `wasserman`, Athletics → `nyu-athletics`, Tech@NYU → `tech-at-nyu`, events.nyu.edu → department group (`gid-<n>`). NULL for Engage clubs and the academic calendar. Princeton: `princeton-athletics`, and for a few known host sites `princeton-lewis-center-arts`, `princeton-music`, `princeton-art-museum`, `princeton-library`, `princeton-mcgraw`, …; NULL otherwise. Organizations also get `college_id` |
+| `organization_id` | Wasserman → `wasserman`, Athletics → `nyu-athletics`, Tech@NYU → `tech-at-nyu`, events.nyu.edu → department group (`gid-<n>`). NULL for Engage clubs and the academic calendar. Princeton: `princeton-athletics`, and for a few known host sites `princeton-lewis-center-arts`, `princeton-music`, `princeton-art-museum`, `princeton-library`, `princeton-mcgraw`, …; NULL otherwise. |
 | `host_name` | Organizer name as written in the source |
 | `start_at`, `end_at` | UTC. If there is no end time: `start_at + 1 hour` |
 | `is_all_day` | `start_at` = first day at **midnight New York time** (in UTC), `end_at` = midnight of the **day after** the last day (exclusive) |
@@ -101,21 +101,24 @@ Events are never deleted, so users' saved events (`event_saves`) are preserved.
 
 - `NYUEventSchema.sql`: skips the `CREATE DATABASE` / `USE` lines (same as the backend's `scripts/apply_schema.py`)
   and applies the file **only if the `events` table does not exist yet**.
-- `schema_colleges.sql`: `CREATE TABLE IF NOT EXISTS colleges` + upsert of the two rows; then `events.college_id`
-  and `organizations.college_id` are added **only if missing** (`TINYINT UNSIGNED NOT NULL DEFAULT 1`, FK to `colleges`,
-  index `(college_id, status, start_at)` on events). Existing rows and inserts that don't set it become NYU (id 1).
+- `schema_universities.sql`: `CREATE TABLE IF NOT EXISTS universities` + `INSERT IGNORE` of NYU / PRINCETON / NEWSCHOOL
+  (rows that already exist, and schools other people added such as COLUMBIA / CORNELL, are left alone); then
+  `events.university_hash_id` is added **only if missing** (`CHAR(16) NOT NULL DEFAULT` NYU's hash, FK to
+  `universities.hash_id`, index `(university_hash_id, start_at)`). Existing rows and inserts that don't set it become NYU.
 - `schema_ingest.sql`: `CREATE TABLE IF NOT EXISTS`, safe to run every time.
 
-`INGEST_APPLY_SCHEMA` controls this: `all` (default), `ingest` (colleges + ingest tables, not `NYUEventSchema.sql` —
-use this once the backend manages the app tables), `none`. The collector writes `college_id`, so do not use `none`
+`INGEST_APPLY_SCHEMA` controls this: `all` (default), `ingest` (universities + ingest tables, not `NYUEventSchema.sql` —
+use this once the backend manages the app tables), `none`. The collector writes `university_hash_id`, so do not use `none`
 until the column exists.
 
-## Colleges
+## Universities
 
-Each source module declares `COLLEGE = "NYU"`, `"PRINCETON"` or `"NEWSCHOOL"`; it ends up in `events.college_id`.
-To add a school: add a row to `schema_colleges.sql`, add the code to `COLLEGES` in `ingest/models.py`, and write
-source modules with that `COLLEGE`. The backend should filter by `college_id` (e.g. `GET /events?college=PRINCETON`);
-until it does, Princeton and New School events show up in the same list as NYU events.
+Each source module declares `COLLEGE = "NYU"`, `"PRINCETON"` or `"NEWSCHOOL"` (a `universities.code`); the event gets
+that school's `hash_id` in `events.university_hash_id`. `hash_id` = first 16 hex chars of `sha256(domain)`
+(`nyu.edu` → `e79805cc16794b63`, `princeton.edu` → `862af62270c221ef`, `newschool.edu` → `054be1389ad5479c`).
+To add a school: add a row to `schema_universities.sql`, add the code to `COLLEGES` in `ingest/models.py`, and write
+source modules with that `COLLEGE`. The backend should filter by `university_hash_id`;
+until it does, every school's events show up in the same list.
 
 When the backend changes `NYUEventSchema.sql`, copy it here again and run `python -m pytest tests/test_schema.py`.
 
@@ -145,7 +148,7 @@ Useful queries:
 
 ```sql
 SELECT col.code, e.source, c.code, e.status, COUNT(*)
-  FROM events e JOIN event_categories c ON c.id = e.category_id JOIN colleges col ON col.id = e.college_id
+  FROM events e JOIN event_categories c ON c.id = e.category_id JOIN universities col ON col.hash_id = e.university_hash_id
  GROUP BY 1, 2, 3, 4;
 SELECT * FROM ingest_runs ORDER BY id DESC LIMIT 10;
 ```
@@ -207,7 +210,7 @@ TEST_DB_NAME=nyu_events_test TEST_DB_USER=root TEST_DB_PASSWORD=root-change-me p
 - `tests/test_categorize.py` — shared title-keyword rules, with real NYU / Princeton titles
 - `tests/test_newschool.py` — New School Engage feed (categories, cancelled events, images, online events)
 - `tests/test_princeton.py` — Princeton events (category rules, all-day holidays, room numbers vs addresses) and Princeton Athletics
-- `tests/test_mysql_integration.py` — apply schema (incl. adding `college_id` to an existing DB) → load all sources → re-run, cancel, restore, keep `HIDDEN`, cascade on user delete
+- `tests/test_mysql_integration.py` — apply schema (incl. adding `university_hash_id` to an existing DB) → load all sources → re-run, cancel, restore, keep `HIDDEN`, cascade on user delete
 
 ## Known limitations / next steps
 

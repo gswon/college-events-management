@@ -92,20 +92,20 @@ def save_raw(cur, source: str, item: RawItem, seen_at: datetime) -> bool:
 
 
 class Lookup:
-    """event_categories / colleges 코드 → id, organizations (source, external_id) → id 를 실행 중에 캐시한다."""
+    """event_categories 코드 → id, universities 코드 → hash_id, organizations (source, external_id) → id 를 실행 중에 캐시한다."""
 
     def __init__(self):
         self.categories: dict[str, int] = {}
-        self.colleges: dict[str, int] = {}
+        self.universities: dict[str, str] = {}
         self.organizations: dict[tuple[str, str], int] = {}
 
-    def college_id(self, cur, code: str) -> int:
-        if not self.colleges:
-            cur.execute("SELECT code, id FROM colleges")
-            self.colleges = {c: i for c, i in cur.fetchall()}
-        if code not in self.colleges:
-            raise ValueError(f"colleges 에 없는 코드: {code} (schema_colleges.sql 초기값 확인, --migrate)")
-        return self.colleges[code]
+    def university_hash(self, cur, code: str) -> str:
+        if not self.universities:
+            cur.execute("SELECT code, hash_id FROM universities")
+            self.universities = {c: h for c, h in cur.fetchall()}
+        if code not in self.universities:
+            raise ValueError(f"universities 에 없는 코드: {code} (schema_universities.sql 초기값 확인, --migrate)")
+        return self.universities[code]
 
     def category_id(self, cur, code: str) -> int:
         if not self.categories:
@@ -115,7 +115,7 @@ class Lookup:
             raise ValueError(f"event_categories 에 없는 코드: {code} (NYUEventSchema.sql 초기값 확인)")
         return self.categories[code]
 
-    def organization_id(self, cur, source: str, org: Organization | None, college: str = "NYU") -> int | None:
+    def organization_id(self, cur, source: str, org: Organization | None) -> int | None:
         """단체를 (source, external_id) 로 찾고, 없으면 만든다.
 
         이미 있는 단체는 덮어쓰지 않는다 — 관리자가 PATCH /admin/organizations 로 고친 이름·소개를 지키기 위해.
@@ -131,9 +131,9 @@ class Lookup:
         if row is None:
             slug = self._free_slug(cur, org.slug or "org", org.external_id)
             cur.execute(
-                "INSERT INTO organizations (college_id, slug, name, website_url, source, external_id) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                (self.college_id(cur, college), slug, org.name[:200], org.website_url, source, org.external_id),
+                "INSERT INTO organizations (slug, name, website_url, source, external_id) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (slug, org.name[:200], org.website_url, source, org.external_id),
             )
             row = (cur.lastrowid,)
         self.organizations[key] = row[0]
@@ -151,7 +151,7 @@ class Lookup:
 
 
 _EVENT_COLUMNS = (
-    "source", "college_id", "external_id", "source_url", "title", "description", "category_id",
+    "source", "university_hash_id", "external_id", "source_url", "title", "description", "category_id",
     "organization_id", "host_name", "start_at", "end_at", "is_all_day",
     "location_name", "address", "is_online", "online_url", "registration_url", "image_url",
     "is_free", "price_text", "audience_text", "status", "last_synced_at",
@@ -173,13 +173,13 @@ def upsert_event(cur, source: str, event: Event, lookup: Lookup, synced_at: date
     start_at, end_at = event.resolve_times()
     values = (
         source,
-        lookup.college_id(cur, event.college),
+        lookup.university_hash(cur, event.college),
         event.external_id[:255],
         event.source_url,
         event.title[:255],
         event.description,
         lookup.category_id(cur, event.category),
-        lookup.organization_id(cur, source, event.organization, event.college),
+        lookup.organization_id(cur, source, event.organization),
         (event.host_name or None) and event.host_name[:200],
         _naive_utc(start_at),
         _naive_utc(end_at),
